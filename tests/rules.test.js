@@ -31,10 +31,10 @@ const TS = { '.sv': 'timestamp' }, H = s => crypto.createHash('sha256').update('
   ok((await req('PATCH', '', { 'rallyImg/-Kq3': 'data:image/jpeg;base64,' + 'A'.repeat(210000), 'rallyProof/-Kq3': { k: good, t: TS } })).ok === false, 'image size limit (200 kB)');
   ok((await req('PATCH', '', { 'rallyQ/3/-Kq1': null, 'rallyImg/-Kq1': null, 'rallyProof/-Kq1': { k: good, t: TS } })).ok, 'admin deletes question + image');
   // rooms: v3, admin claim needs proof
-  const now = Date.now(), room = { v: 3, code: 'ABC234', host: 'p1', createdAt: now, status: 'lobby', set: 'OPTIONAL QUESTIONS 1', players: { p1: { name: 'A', role: 'r', col: 0, online: true, joinedAt: now } } };
-  ok((await req('PUT', 'rallyRooms/ABC234', Object.assign({}, room, { v: 1 }))).ok === false, 'old v1 rooms (old app) refused');
+  const now = Date.now(), room = { v: 4, code: 'ABC234', host: 'p1', createdAt: now, status: 'lobby', set: 'OPTIONAL QUESTIONS 1', players: { p1: { name: 'A', role: 'r', col: 0, online: true, joinedAt: now } } };
+  ok((await req('PUT', 'rallyRooms/ABC234', Object.assign({}, room, { v: 1 }))).ok === false && (await req('PUT', 'rallyRooms/ABC234', Object.assign({}, room, { v: 3 }))).ok === false, 'old rooms (v1 = v2 app, v3 = 3.0.0) refused');
   ok((await req('PUT', 'rallyRooms/ABC234', Object.assign({}, room, { adm: 'p1' }))).ok === false, 'cannot create a room claiming admin without PIN');
-  ok((await req('PUT', 'rallyRooms/ABC234', room)).ok, 'anyone can create a v3 room (no admin)');
+  ok((await req('PUT', 'rallyRooms/ABC234', room)).ok, 'anyone can create a v4 room (no admin)');
   ok((await req('PUT', 'rallyRooms/ABC234/adm', 'p9')).ok === false, 'a player cannot make himself admin');
   ok((await req('PATCH', '', { 'rallyRooms/ABC234/adm': 'pA', 'rallyProof/rABC234': { k: bad, t: TS } })).ok === false, 'wrong PIN cannot claim room admin');
   ok((await req('PATCH', '', { 'rallyRooms/ABC234/adm': 'pA', 'rallyProof/rABC234': { k: good, t: TS } })).ok, 'admin phone claims the room with the PIN');

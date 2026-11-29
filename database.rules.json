@@ -49,7 +49,7 @@
       "$code": {
         ".read": true,
         ".write": "newData.exists() || !data.child('createdAt').exists() || data.child('createdAt').val() < now - 86400000",
-        ".validate": "$code.matches(/^[A-Z0-9]{6}$/) && newData.child('v').val() === 3 && newData.child('createdAt').isNumber() && newData.child('createdAt').val() <= now + 600000 && newData.child('host').isString() && newData.child('status').isString() && newData.child('players').hasChildren() && !newData.child('g/order/11').exists() && (!data.exists() || newData.child('createdAt').val() === data.child('createdAt').val()) && (newData.child('adm').val() === data.child('adm').val() || (newData.child('adm').isString() && newData.parent().parent().child('rallyProof/r' + $code + '/t').val() === now))"
+        ".validate": "$code.matches(/^[A-Z0-9]{6}$/) && newData.child('v').val() === 4 && newData.child('createdAt').isNumber() && newData.child('createdAt').val() <= now + 600000 && newData.child('host').isString() && newData.child('status').isString() && newData.child('players').hasChildren() && !newData.child('g/order/11').exists() && (!data.exists() || newData.child('createdAt').val() === data.child('createdAt').val()) && (newData.child('adm').val() === data.child('adm').val() || (newData.child('adm').isString() && newData.parent().parent().child('rallyProof/r' + $code + '/t').val() === now))"
       }
     },
     "rallyChat": {

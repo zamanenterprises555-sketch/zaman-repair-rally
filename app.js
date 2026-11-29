@@ -14,7 +14,7 @@ var firebaseConfig = {
 };
 var ACADEMY = 'https://zamanenterprises555-sketch.github.io/zaman-smartphone-repair-academy/';
 var ROOMS = 'rallyRooms/', CHAT = 'rallyChat/';
-var APP_V = '3.0.0';
+var APP_V = '3.1.0';
 var E = window.Engine, BASE_QS = (typeof questionSets !== 'undefined') ? questionSets : {}, QS = BASE_QS;
 var db = null;
 try { if (window.firebase) { firebase.initializeApp(firebaseConfig); db = firebase.database(); var emu = null; try { emu = JSON.parse(localStorage.getItem('zrr_emu') || 'null'); } catch (e) {} if (emu && emu.h) db.useEmulator(emu.h, emu.p); } } catch (e) { db = null; } // zrr_emu: local rules testing only
@@ -213,7 +213,7 @@ function useRejoinLink(code, pid, k) {
 }
 function connect(code, pid, name, tok, spec) {
   disconnect();
-  S.solo = false; S.claimFailed = false; S.claiming = false; S.code = code; S.me = pid; S.spokenSeq = null; S.popSeq = null; S.panelKey = ''; S.tryAt = {};
+  S.solo = false; S.claimFailed = false; S.claiming = false; S.code = code; S.me = pid; S.lastLr = null; S.spokenSeq = null; S.popSeq = null; S.panelKey = ''; S.tryAt = {};
   LS.set('zrr_session', { code: code, pid: pid, name: name, left: false, tok: tok });
   S.ref = db.ref(ROOMS + code);
   var onl = S.ref.child('players/' + pid + '/online'), ref = S.ref, joined = false, th = null, first = false;
@@ -338,49 +338,48 @@ function startSolo() {
   var t = Date.now(), me = deviceId();
   var room = E.newRoom({ code: 'SOLO', pid: me, name: name, now: t, solo: true, set: set });
   for (var i = 1; i <= nb; i++) room.players['bot' + i] = { name: E.COLOR_ML[i] + ' കാർ', role: 'r', col: i, bot: true, skill: BOT_SKILL[i - 1], online: true, joinedAt: t + i };
-  disconnect(); S.solo = true; S.me = me; S.code = 'SOLO'; S.room = room; S.spokenSeq = null; S.popSeq = null; S.panelKey = ''; S.admKey = ''; S.tryAt = {}; S.bot = null; S.view = 'home';
+  disconnect(); S.solo = true; S.me = me; S.code = 'SOLO'; S.room = room; S.spokenSeq = null; S.popSeq = null; S.panelKey = ''; S.admKey = ''; S.tryAt = {}; S.bot = null; S.lastLr = null; S.view = 'home';
   dispatch({ type: 'start', seed: (Math.random() * 4294967295) >>> 0 });
 }
 // computer cars answer after varied delays (some quick, some slow, sometimes wrong): they are not always first
-function botPlan() {
-  var r = S.room, g = r.g;
-  if (S.bot && S.bot.seq === g.seq) return S.bot;
-  var plan = {};
+function botPlan() { // one plan per car per question: answer after a varied delay (sometimes wrong)
+  var r = S.room, g = r.g; S.bot = S.bot || {};
   g.order.forEach(function (id) {
-    var p = r.players[id]; if (!p || !p.bot || g.cars[id].fin) return;
-    var x = E.questionFor(r, id, QS), n = x.q.o.length, okk = Math.random() < (p.skill || 0.65);
-    var slow = Math.random() < 0.3, ms = slow ? 9000 + Math.random() * 12000 : 2500 + Math.random() * 7000;
-    plan[id] = { at: g.qAt + Math.round(ms), i: okk ? x.q.a : (x.q.a + 1 + Math.floor(Math.random() * (n - 1))) % n };
+    var p = r.players[id], c = g.cars[id]; if (!p || !p.bot || E.isDone(c)) return;
+    var k = id + '|' + E.qkey(c) + '|' + (c.lr ? c.lr.n2 : 0); if (S.bot[k]) return;
+    var x = E.questionFor(r, id, QS); if (!x || !x.q) return;
+    var n = x.q.o.length, okk = Math.random() < (p.skill || 0.65), slow = Math.random() < 0.3, ms = slow ? 9000 + Math.random() * 12000 : 2500 + Math.random() * 7000;
+    S.bot[k] = { id: id, key: E.qkey(c), at: Math.max(c.qa || 0, g.startAt || 0) + Math.round(ms), i: okk ? x.q.a : (x.q.a + 1 + Math.floor(Math.random() * (n - 1))) % n };
   });
-  S.bot = { seq: g.seq, plan: plan }; return S.bot;
+  return S.bot;
 }
 function botTick(now) {
   var r = S.room, g = r.g, b = botPlan();
-  Object.keys(b.plan).forEach(function (id) {
-    var e = b.plan[id]; if (e.done || now < e.at) return;
-    e.done = 1; if (E.answered(r, id)) return;
-    dispatch({ type: 'answer', pid: id, i: e.i, t: Math.max(0, (e.at - g.startAt) / 1000), at: e.at }, true);
+  Object.keys(b).forEach(function (k) {
+    var e = b[k]; if (e.done || now < e.at) return;
+    var c = g.cars[e.id]; if (!c || E.qkey(c) !== e.key) { e.done = 1; return; }
+    e.done = 1; if (E.answered(r, e.id)) return;
+    dispatch({ type: 'answer', pid: e.id, k: e.key, i: e.i, t: Math.max(0, (e.at - (c.qa || g.startAt)) / 1000), at: e.at }, true);
   });
 }
-function resumeSolo() { var r = LS.get('zrr_solo'); if (!r) return; disconnect(); S.solo = true; S.me = deviceId(); S.code = 'SOLO'; S.room = E.normalize(r); S.panelKey = ''; S.admKey = ''; S.tryAt = {}; S.bot = null; render(); }
+function resumeSolo() { var r = LS.get('zrr_solo'); if (!r) return; disconnect(); S.solo = true; S.me = deviceId(); S.code = 'SOLO'; S.room = E.normalize(r); S.panelKey = ''; S.admKey = ''; S.tryAt = {}; S.bot = null; S.lastLr = null; render(); }
 
 // ------------------------------------------------------------ answering + auto steps
 function answer(i) {
   var r = S.room, g = r && r.g; if (!g || g.phase !== 'q') return;
-  var c = g.cars[S.me]; if (!c || c.fin || E.answered(r, S.me)) return;
-  var now = serverNow(), t = Math.max(0, (now - g.startAt) / 1000); // no time limit; t is only shown to the admin
-  S.mySel = { r: g.r, i: i };
+  var c = g.cars[S.me]; if (!c || E.isDone(c) || E.answered(r, S.me)) return;
+  var now = serverNow(), t = Math.max(0, (now - (c.qa || g.startAt)) / 1000), k = E.qkey(c); // no time limit; t is only shown to the admin
   try { speechSynthesis.cancel(); } catch (e) {}
-  if (S.solo) { dispatch({ type: 'answer', pid: S.me, i: i, t: t, at: now }); return; }
-  // own answer slot only (no transaction needed: nobody else writes it). 'at' = server time of the press (fair order).
-  S.room.g.ans[S.me] = { r: g.r, i: i, t: t, at: now }; render();
-  var slot = S.ref.child('g/ans/' + S.me), val = { r: g.r, i: i, t: t, at: TS() };
+  if (S.solo) { dispatch({ type: 'answer', pid: S.me, k: k, i: i, t: t, at: now }); return; }
+  // own answer slot only (no transaction needed). 'at' = server time of the press (fair order).
+  S.room.g.ans[S.me] = { k: k, i: i, t: t, at: now }; render();
+  var slot = S.ref.child('g/ans/' + S.me), val = { k: k, i: i, t: t, at: TS() };
   (function save(n) { slot.set(val).catch(function () { if (n < 3) setTimeout(function () { save(n + 1); }, 1500); else toast('ഉത്തരം അയക്കാൻ പറ്റിയില്ല. ഇന്റർനെറ്റ് നോക്കുക'); }); })(0);
 }
 function tryStep(kind, extra) {
-  var r = S.room, g = r.g, key = kind + ':' + g.seq + ':' + g.r, t = Date.now();
+  var r = S.room, g = r.g, key = kind + ':' + g.seq, t = Date.now();
   var delay = 0;
-  if (!S.solo && r.host !== S.me) { var on = E.racerIds(r).concat(Object.keys(r.players)).indexOf(S.me); delay = 1200 + Math.max(0, on) * 250; }
+  if (!S.solo && r.adm !== S.me) { var on = E.racerIds(r).concat(Object.keys(r.players)).indexOf(S.me); delay = 1200 + Math.max(0, on) * 250; }
   if (!S.tryAt[key]) S.tryAt[key] = t + delay;
   if (t < S.tryAt[key]) return;
   S.tryAt[key] = t + 2000;
@@ -393,13 +392,8 @@ function tick() {
   if (g.phase === 'count') {
     var left = Math.ceil((g.startAt - now) / 1000), el = $('#countN'); if (el) el.textContent = left > 0 ? left : '…';
     if (now >= g.startAt) tryStep('go');
-  } else if (g.phase === 'q') {
-    if (S.solo) botTick(now); // no timer: the round waits for every answer and the admin's marks
-  } else if (g.phase === 'rev') {
-    if (now >= g.revEnd) tryStep('next');
-  }
+  } else if (g.phase === 'q' && S.solo) botTick(now); // no timer: each car waits for its own answer and the admin's decision
 }
-
 // ------------------------------------------------------------ engine sounds (Web Audio, made in code, no files)
 function soundOn() { return LS.get('zrr_sound', true); }
 var AC = null;
@@ -438,13 +432,12 @@ function sfx(kind) {
     window.ZRR.lastSfx = kind; (window.ZRR.sfxLog = window.ZRR.sfxLog || []).push(kind + '@' + (S.room && S.room.g ? S.room.g.phase : '-'));
   } catch (e) {}
 }
-function resultSound() {
-  var x = S.room.g.res[S.me]; if (!x) return;
+function resultSound(x) {
+  if (!x) return;
   if (x.k === 'ok') { sfx('vroom'); if (x.n) setTimeout(function () { sfx('whoosh'); }, 250); }
   else if (x.k === 'wrong') sfx('sputter');
   else if (x.k === 'fix') sfx('fix');
 }
-
 // ------------------------------------------------------------ render
 function show(id) { ['home', 'editor', 'lobby', 'game', 'result'].forEach(function (x) { $('#' + x).hidden = x !== id; }); }
 function render() {
@@ -478,17 +471,16 @@ function setPicker(selected, canPick, act) {
 }
 function rulesHtml() {
   return '<details class="card rules"><summary><b>🏁 കളിക്കുന്ന വിധം</b></summary>' +
-    '<ul><li>റേസ് = 3 ലാപ്പ്, ഓരോ ലാപ്പിലും 10 ചെക്ക്പോയിന്റ് (ആകെ 30 ചോദ്യം). ഓരോ റേസിലും ചോദ്യങ്ങളും ഓപ്ഷനുകളും പുതിയ ക്രമത്തിൽ.</li>' +
-    '<li>ഓരോ ചെക്ക്പോയിന്റിലും എല്ലാവർക്കും ഒരേ ചോദ്യം. <b>സമയപരിധി ഇല്ല.</b> ആലോചിച്ച് ഉത്തരം അമർത്താം.</li>' +
-    '<li>ഉത്തരം അമർത്തിയാൽ കാർ തനിയെ നീങ്ങില്ല. «അനുവാദം കാത്തിരിക്കുന്നു» എന്ന് കാണും.</li>' +
-    '<li>🛡️ അഡ്മിൻ (അൻവർ) ആപ്പിന് പുറത്ത് ടെസ്റ്റ് നോക്കി ഓരോ കാറിനും «ശരി, മുന്നോട്ട്» അല്ലെങ്കിൽ «തെറ്റ്, പിറ്റ് സ്റ്റോപ്പ്» കൊടുക്കും. എല്ലാവർക്കും തീരുമാനിച്ച ശേഷം അഡ്മിൻ ഫലം കാണിക്കും. അതിനു ശേഷമേ അടുത്ത ചോദ്യം വരൂ.</li>' +
-    '<li>ശരി കിട്ടിയവരിൽ ആപ്പിൽ ആദ്യം ശരിയുത്തരം അമർത്തിയ കാർ +5 ചുവട്, രണ്ടാമത് +4, മൂന്നാമത് +3, ബാക്കി എല്ലാവരും +2. എത്ര സമയം എടുത്തു എന്നത് നോക്കില്ല, ആരാണ് ആദ്യം അമർത്തിയത് എന്ന് മാത്രം.</li>' +
-    '<li>തെറ്റ് കിട്ടിയാൽ 💥 ബ്രേക്ക്ഡൗൺ. കാർ 🔧 പിറ്റ് സ്റ്റോപ്പിൽ. അടുത്ത തവണ ഒരു റിപ്പയർ ചോദ്യം. അതിന് അഡ്മിൻ ശരി കൊടുത്താൽ കാർ തിരികെ റേസിൽ.</li>' +
+    '<ul><li>റേസ് = 3 ലാപ്പ്, ആകെ 30 ചോദ്യം. ഓരോ റേസിലും ചോദ്യങ്ങളും ഓപ്ഷനുകളും പുതിയ ക്രമത്തിൽ. <b>സമയപരിധി ഇല്ല.</b></li>' +
+    '<li>ഉത്തരം അമർത്തിയാൽ കാർ തനിയെ നീങ്ങില്ല. «അനുവാദം കാത്തിരിക്കുന്നു» എന്ന് കാണും. നിങ്ങൾ അതേ ചോദ്യത്തിൽ തന്നെ നിൽക്കും.</li>' +
+    '<li>🛡️ അഡ്മിൻ (അൻവർ) ആപ്പിന് പുറത്ത് ടെസ്റ്റ് നോക്കി ഓരോരുത്തർക്കും തീരുമാനം കൊടുക്കും. «ശരി, മുന്നോട്ട്» കിട്ടിയാൽ ആ ആളുടെ കാർ മാത്രം +5 ചുവട് മുന്നോട്ട് പോകും, അയാൾക്ക് ഉടൻ അടുത്ത ചോദ്യം. മറ്റാരെയും കാത്തിരിക്കേണ്ട.</li>' +
+    '<li>അനുവാദം കിട്ടാത്തവർ അവരുടെ ഇപ്പോഴത്തെ ചോദ്യത്തിൽ തന്നെ, ട്രാക്കിൽ പിന്നിൽ. അതുകൊണ്ട് ഓരോരുത്തരും വേറെ വേറെ ചോദ്യ നമ്പറിൽ ആകാം. കൂടുതൽ തവണ അനുവാദം കിട്ടിയവർ മുന്നിൽ.</li>' +
+    '<li>«തെറ്റ്, പിറ്റ് സ്റ്റോപ്പ്» കിട്ടിയാൽ 💥 ബ്രേക്ക്ഡൗൺ. കാർ 🔧 പിറ്റിൽ, ഒരു റിപ്പയർ ചോദ്യം വരും. അതിന് അഡ്മിൻ ശരി തന്നാൽ കാർ തിരികെ ട്രാക്കിൽ (ആ തവണ നീങ്ങില്ല), പിന്നെ അടുത്ത ചോദ്യം. റിപ്പയറിന് തെറ്റ് കിട്ടിയാൽ വേറൊരു റിപ്പയർ ചോദ്യം.</li>' +
     '<li>🔥 തുടർച്ചയായി 3 ശരി = നൈട്രോ ബൂസ്റ്റ് (+3 ചുവട്, ബാറ്ററിയിൽ നിന്ന് 12%).</li>' +
-    '<li>🔋 ബാറ്ററി: ഓരോ ഓട്ടത്തിനും 4% പോകും, ശരിക്ക് +6%, ബാറ്ററി/ചാർജിങ്/പവർ ചോദ്യം ശരിയായാൽ +14% കൂടി. തെറ്റിന് −15%. 20%-ൽ താഴെയായാൽ ഒരു ചുവട് കുറയും. പിറ്റ് സ്റ്റോപ്പിൽ 60% വരെ ചാർജ് ആകും.</li>' +
-    '<li>ആദ്യം 150 ചുവട് (3 ലാപ്പ്) പൂർത്തിയാക്കുന്നവർ ജയിക്കും. 30 ചോദ്യം കഴിഞ്ഞാൽ കൂടുതൽ ദൂരം പോയവർ മുന്നിൽ.</li>' +
-    '<li>ഒരു റൂമിൽ 2 മുതൽ 11 വരെ റേസർമാർ. അഡ്മിൻ റൂമിൽ ഉണ്ടെങ്കിലേ റേസ് തുടങ്ങൂ. സോളോയിൽ നിങ്ങൾ തന്നെ അഡ്മിൻ.</li>' +
-    '<li>ചോദ്യം നടക്കുമ്പോൾ ചാറ്റ് പൂട്ടിയിരിക്കും.</li></ul></details>';
+    '<li>🔋 ബാറ്ററി: ഓരോ ഓട്ടത്തിനും 4% പോകും, ശരിക്ക് +6%, ബാറ്ററി/ചാർജിങ്/പവർ ചോദ്യം ശരിയായാൽ +14% കൂടി. തെറ്റിന് −15%. 20%-ൽ താഴെയായാൽ ഒരു ചുവട് കുറയും. പിറ്റിൽ 60% വരെ ചാർജ് ആകും.</li>' +
+    '<li>ആദ്യം 150 ചുവട് (3 ലാപ്പ്) എത്തുന്നവർ ജയിക്കും. എല്ലാവരും ഫിനിഷ് ചെയ്യുകയോ 30 ചോദ്യം കഴിയുകയോ ചെയ്താൽ റേസ് തീരും; കൂടുതൽ ദൂരം പോയവർ മുന്നിൽ.</li>' +
+    '<li>ഒരു റൂമിൽ 2 മുതൽ 11 വരെ റേസർമാർ. അഡ്മിൻ റൂമിൽ ഉണ്ടെങ്കിലേ റേസ് തുടങ്ങൂ. സോളോയിൽ നിങ്ങൾ തന്നെ അഡ്മിൻ, കമ്പ്യൂട്ടർ കാറുകൾക്കും നിങ്ങൾ തീരുമാനം കൊടുക്കണം.</li>' +
+    '<li>റേസ് നടക്കുമ്പോൾ ചാറ്റ് പൂട്ടിയിരിക്കും.</li></ul></details>';
 }
 function academyBtn() { return '<a class="btn gold academy" href="' + ACADEMY + '" target="_blank" rel="noopener">🎓 Zaman Smartphone Repair Academy-യിൽ ചേരൂ</a>'; }
 function pickHomeSet(name) {
@@ -514,7 +506,7 @@ function renderHome() {
     '<button class="btn" data-act="create">🏁 പുതിയ റേസ് റൂം ഉണ്ടാക്കുക</button>' +
     '<div class="or">അല്ലെങ്കിൽ</div><label class="lbl">റൂം കോഡ്</label><div class="row"><input id="codeIn" maxlength="6" placeholder="ABC123" value="' + esc(pre) + '" style="text-transform:uppercase"><button class="btn blue" data-act="join" style="margin:0;flex:none;width:auto">ജോയിൻ</button></div>' +
     '<button class="btn sec sm" data-act="joinSpec" style="margin-top:8px">👀 കാണിയായി മാത്രം ജോയിൻ</button></div>';
-  h += '<div class="card"><h3>🎮 സോളോ റേസ് (പരീക്ഷിച്ചു നോക്കാൻ)</h3><p class="mut">പുതിയ എല്ലാ നിയമങ്ങളും ഉണ്ട്. നിങ്ങളുടെ കാറും കമ്പ്യൂട്ടർ കാറുകളും. നിങ്ങൾ തന്നെ അഡ്മിൻ: ഓരോ കാറിനും ശരി / തെറ്റ് കൊടുക്കണം.</p>' +
+  h += '<div class="card"><h3>🎮 സോളോ റേസ് (പരീക്ഷിച്ചു നോക്കാൻ)</h3><p class="mut">പുതിയ എല്ലാ നിയമങ്ങളും ഉണ്ട്. നിങ്ങളുടെ കാറും കമ്പ്യൂട്ടർ കാറുകളും. നിങ്ങൾ തന്നെ അഡ്മിൻ: ഓരോ കാറിനും ഓരോ ചോദ്യത്തിലും ശരി / തെറ്റ് കൊടുക്കണം.</p>' +
     '<label class="lbl">കമ്പ്യൂട്ടർ കാറുകൾ (0–10)</label><select id="soloBots">' + [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(function (i) { return '<option value="' + i + '"' + (i === nb ? ' selected' : '') + '>' + i + (i === 10 ? ' (ആകെ 11 കാർ)' : '') + '</option>'; }).join('') + '</select>' +
     '<label class="lbl">ചോദ്യ സെറ്റ് (തൊട്ട് തിരഞ്ഞെടുക്കുക)</label>' + setPicker(S.homeSet, true, 'homeSet') + '<p class="small">തിരഞ്ഞെടുത്ത സെറ്റ്: <b id="soloSetNow">' + esc(S.homeSet || '') + '</b></p>' +
     '<button class="btn gold" data-act="solo">സോളോ റേസ് തുടങ്ങുക</button></div>';
@@ -547,32 +539,33 @@ function renderLobby() {
   $('#lobby').innerHTML = h;
 }
 function myCar() { var g = S.room.g; return g.cars[S.me] || null; }
-function lapCp(g) { var r = Math.min(g.r, E.ROUNDS - 1); return { lap: Math.floor(r / E.CPS) + 1, cp: r % E.CPS + 1 }; }
 function renderGame() {
-  var r = S.room, g = r.g;
+  var r = S.room, g = r.g, c = myCar();
   if (!$('#lapline')) $('#game').innerHTML = '<div id="lapline" class="lapline"></div><div id="panel"></div><div id="adm"></div><div id="board"><div id="racebar" class="card racebar"></div><div id="lead" class="card lead"></div></div><div id="gameFoot"></div>';
-  var qLive = g.phase === 'q';
+  var thinking = g.phase === 'q' && c && !E.isDone(c) && !E.answered(r, S.me);
   renderLapline();
-  // the question gets full focus: race bar + leaderboard are hidden while it is on screen
-  var bd = $('#board'), wasHidden = bd.hidden; bd.hidden = qLive;
-  if (!qLive) { renderRaceBar(wasHidden && g.phase === 'rev'); renderLead(); }
+  // while I am answering, only the question is on screen; after answering (waiting) the race bar + leaderboard show
+  var bd = $('#board'); bd.hidden = thinking;
+  if (!thinking) { renderRaceBar(S.boardSeq !== g.seq && S.boardSeq != null); renderLead(); S.boardSeq = g.seq; }
   prefetchRace();
   renderPanel(); renderAdmin();
-  if (qLive && S.spokenSeq !== g.seq) {
-    S.spokenSeq = g.seq; try { window.scrollTo(0, 0); } catch (e) {}
-    var x = E.questionFor(r, g.cars[S.me] && !g.cars[S.me].fin ? S.me : g.order[0], QS);
-    if (x) speakQ(x.q);
+  var lr = c && c.lr, n2 = lr ? lr.n2 : 0;
+  if (S.lastLr == null) S.lastLr = n2; else if (n2 !== S.lastLr) { S.lastLr = n2; resultSound(lr); }
+  var k = c && !E.isDone(c) ? E.qkey(c) + ':' + n2 : '';
+  if (g.phase === 'q' && k && S.spokenSeq !== k) {
+    S.spokenSeq = k; try { window.scrollTo(0, 0); } catch (e) {}
+    var x = E.questionFor(r, S.me, QS); if (x) speakQ(x.q);
   }
-  if (g.phase === 'rev' && S.popSeq !== g.seq) { S.popSeq = g.seq; try { window.scrollTo(0, 0); } catch (e) {} resultSound(); }
 }
 function renderLapline() {
-  var r = S.room, g = r.g, c = myCar(), lc = lapCp(g), rank = E.ranking(r), pos = rank.indexOf(S.me) + 1;
-  var h = '<span class="lc">🏁 ലാപ്പ് ' + lc.lap + '/' + E.LAPS + ' · ചെക്ക്പോയിന്റ് ' + lc.cp + '/' + E.CPS + '</span>';
+  var r = S.room, g = r.g, c = myCar(), rank = E.ranking(r), pos = rank.indexOf(S.me) + 1;
+  var h;
+  if (c) { var q = Math.min(c.q, E.ROUNDS - 1); h = '<span class="lc">🏁 ലാപ്പ് ' + (Math.floor(q / E.CPS) + 1) + '/' + E.LAPS + ' · ചോദ്യം ' + Math.min(c.q + 1, E.ROUNDS) + '/' + E.ROUNDS + '</span>'; }
+  else h = '<span class="lc">🏁 റേസ് നടക്കുന്നു</span>';
   if (c) h += '<span class="mini"><b>' + pos + '</b>/' + g.order.length + '</span><span class="mini ' + (c.b < E.BAT_LOW ? 'low' : '') + '">🔋' + Math.round(c.b) + '%</span><span class="mini">🔥' + [0, 1, 2].map(function (k) { return k < (c.st % 3) ? '●' : '○'; }).join('') + '</span>';
   else h += '<span class="mini">👀 കാണി</span>';
   $('#lapline').innerHTML = h;
 }
-// one thin lane per racer, static car icon; moves only after a result (quick <300 ms slide)
 function renderRaceBar(slide) {
   var r = S.room, g = r.g, el = $('#racebar'), key = g.order.join(',');
   if (el.dataset.key !== key) {
@@ -593,7 +586,7 @@ function renderRaceBar(slide) {
   });
 }
 function renderLead() {
-  var r = S.room, g = r.g, rank = E.ranking(r), prev = (g.phase === 'rev' && g.resR > 0 && g.prank && g.prank.length) ? g.prank : null; // no arrows after checkpoint 1 (everyone started level)
+  var r = S.room, g = r.g, rank = E.ranking(r), prev = g.prank && g.prank.length ? g.prank : null;
   $('#lead').innerHTML = '<div class="leadh">സ്ഥാനങ്ങൾ</div><div class="leadg">' + rank.map(function (id, i) {
     var p = r.players[id] || {}, c = g.cars[id], ch = prev ? prev.indexOf(id) - i : 0;
     var arrow = ch > 0 ? '<b class="up">▲' + ch + '</b>' : ch < 0 ? '<b class="dn">▼' + (-ch) + '</b>' : '<b class="eq">–</b>';
@@ -621,33 +614,25 @@ function qCard(x, mode, sel, revealA) {
   return h;
 }
 function renderPanel() {
-  var r = S.room, g = r.g, c = myCar(), now = serverNow(), h = '', key;
-  if (g.phase === 'count') { key = 'count' + g.seq; h = '<div class="card wait center">🚦 റേസ് തുടങ്ങുന്നു… <b id="countN"></b><div class="small">സമയപരിധി ഇല്ല. ഉത്തരം അമർത്തിയ ശേഷം അഡ്മിന്റെ അനുവാദം കാത്തിരിക്കുക.</div></div>'; }
+  var r = S.room, g = r.g, c = myCar(), h = '', key;
+  if (g.phase === 'count') { key = 'count' + g.seq; h = '<div class="card wait center">🚦 റേസ് തുടങ്ങുന്നു… <b id="countN"></b><div class="small">സമയപരിധി ഇല്ല. ഉത്തരം അമർത്തിയ ശേഷം അഡ്മിന്റെ അനുവാദം കാത്തിരിക്കുക. അഡ്മിൻ ശരി തന്നാൽ നിങ്ങൾക്ക് മാത്രം അടുത്ത ചോദ്യം ഉടൻ.</div></div>'; }
   else if (g.phase === 'q') {
-    var mine = c && !c.fin, done = mine && E.answered(r, S.me), x = E.questionFor(r, mine ? S.me : g.order.filter(function (id) { return !g.cars[id].pit; })[0] || g.order[0], QS);
-    var act = E.activeIds(r), ansN = act.filter(function (id) { return E.answered(r, id); }).length, mkN = act.filter(function (id) { return E.marked(r, id); }).length;
-    key = 'q' + g.seq + (done ? 'd' : '') + (mine ? 'm' : '');
-    var an = $('#ansN'); if (an) an.textContent = ansN + '/' + act.length; var mn = $('#mkN'); if (mn) mn.textContent = mkN + '/' + act.length;
+    var mine = c && !E.isDone(c), done = mine && E.answered(r, S.me), lr = c && c.lr;
+    key = 'q' + (c ? E.qkey(c) + ':' + (lr ? lr.n2 : 0) + ':' + c.fin : 'spec') + (done ? 'd' : '');
     if (S.panelKey === key) return;
-    var tag = (mine && c.pit) ? '<div class="tagline pit">🔧 പിറ്റ് സ്റ്റോപ്പ്: റിപ്പയർ ചോദ്യം. അഡ്മിൻ ശരി തന്നാൽ കാർ തിരികെ റേസിൽ</div>' : '<div class="tagline">ചോദ്യം ' + (g.r + 1) + '/' + E.ROUNDS + ' · സമയപരിധി ഇല്ല</div>';
-    h = '<div class="card qcard">' + tag;
-    h += '<div class="qhead nq"><button class="btn sec sm" data-act="speakQ">🗣️ വീണ്ടും കേൾക്കുക</button><div class="small">ഉത്തരം: <b id="ansN">' + ansN + '/' + act.length + '</b> · അഡ്മിൻ തീരുമാനം: <b id="mkN">' + mkN + '/' + act.length + '</b></div></div>';
-    if (mine && !done) h += qCard(x, 'answer');
-    else if (mine && done) h += qCard(x, 'view', (g.ans[S.me] || {}).i) + '<div class="wait waitp">✅ ഉത്തരം കിട്ടി.<br>⏳ അഡ്മിന്റെ അനുവാദം കാത്തിരിക്കുന്നു…<div class="small">അഡ്മിൻ ശരി തന്നാൽ മാത്രമേ കാർ മുന്നോട്ട് പോകൂ.</div></div>';
-    else if (c && c.fin) h += '<div class="wait">🏁 നിങ്ങൾ ഫിനിഷ് ചെയ്തു (സ്ഥാനം ' + c.fin + '). മറ്റുള്ളവർ ഓടുന്നു…</div>' + qCard(x, 'view');
-    else h += '<div class="wait">👀 കാണി: ചോദ്യം കാണാം, ഉത്തരം നൽകാൻ പറ്റില്ല</div>' + qCard(x, 'view');
-    h += '</div>';
-  } else if (g.phase === 'rev') {
-    key = 'rev' + g.seq; if (S.panelKey === key) return;
-    var res = g.res[S.me];
-    h = '<div class="card">';
-    if (res) {
-      var xq = E.qOf(QS, res.s + '|' + res.i, res.pm).q || { q: '', o: [] }; // same option order the player saw
-      var good = res.k === 'ok' || res.k === 'fix';
-      h += '<div class="resrow">' + speedoHtml(res) + '<div class="resline ' + res.k + '">' + resText(res) + '</div></div>' +
-        '<div class="ansline"><div class="small">' + esc(xq.q) + '</div>' + (!good && res.c >= 0 ? '<div class="ra bad">നിങ്ങൾ: ' + esc(xq.o[res.c]) + '</div>' : '') + '<div class="ra good">ശരിയുത്തരം: ' + esc(xq.o[xq.a]) + '</div></div>';
-    } else h += '<div class="wait">ഈ ചെക്ക്പോയിന്റിലെ ഫലം</div>';
-    h += '</div>';
+    h = '';
+    if (lr) { var xq = E.qOf(QS, lr.s + '|' + lr.i, lr.pm).q || { q: '', o: [] }, good = lr.k === 'ok' || lr.k === 'fix';
+      h += '<div class="card lastres"><div class="resrow">' + speedoHtml(lr) + '<div class="resline ' + lr.k + '">' + resText(lr) + '</div></div>' + (!good && lr.c >= 0 ? '<div class="small">' + esc(xq.q) + '</div><div class="ra bad">നിങ്ങൾ: ' + esc(xq.o[lr.c]) + '</div><div class="ra good">ശരിയുത്തരം: ' + esc(xq.o[xq.a]) + '</div>' : '') + '</div>'; }
+    if (mine) {
+      var x = E.questionFor(r, S.me, QS);
+      var tag = c.pit ? '<div class="tagline pit">🔧 പിറ്റ് സ്റ്റോപ്പ്: റിപ്പയർ ചോദ്യം. അഡ്മിൻ ശരി തന്നാൽ കാർ തിരികെ റേസിൽ</div>' : '<div class="tagline">ചോദ്യം ' + (c.q + 1) + '/' + E.ROUNDS + ' · സമയപരിധി ഇല്ല</div>';
+      h += '<div class="card qcard">' + tag + '<div class="qhead nq"><button class="btn sec sm" data-act="speakQ">🗣️ വീണ്ടും കേൾക്കുക</button></div>';
+      if (!done) h += qCard(x, 'answer');
+      else h += qCard(x, 'view', (g.ans[S.me] || {}).i) + '<div class="wait waitp">✅ ഉത്തരം കിട്ടി.<br>⏳ അഡ്മിന്റെ അനുവാദം കാത്തിരിക്കുന്നു…<div class="small">അഡ്മിൻ ശരി തന്നാൽ നിങ്ങളുടെ കാർ മുന്നോട്ട് പോകും, ഉടൻ അടുത്ത ചോദ്യം വരും. മറ്റുള്ളവരെ കാത്തിരിക്കേണ്ട.</div></div>';
+      h += '</div>';
+    } else if (c && c.fin) h += '<div class="card wait">🏁 നിങ്ങൾ ഫിനിഷ് ചെയ്തു (സ്ഥാനം ' + c.fin + '). മറ്റുള്ളവർ ഓടുന്നു…</div>';
+    else if (c) h += '<div class="card wait">30 ചോദ്യം കഴിഞ്ഞു. മറ്റുള്ളവർ ഓടുന്നു…</div>';
+    else h += '<div class="card wait">👀 കാണി: റേസ് കാണാം. ഓരോരുത്തരും അവരവരുടെ ചോദ്യത്തിൽ.</div>';
   } else { key = 'x'; h = ''; }
   if (S.panelKey === key) return;
   S.panelKey = key;
@@ -661,37 +646,31 @@ function renderAdmin() {
   var el = $('#adm'); if (!el) return;
   var r = S.room, g = r.g;
   if (!amAdmin() || g.phase !== 'q') { if (el.innerHTML) el.innerHTML = ''; S.admKey = ''; return; }
-  var po = E.pressOrder(r, QS), act = po.list, myC = g.cars[S.me];
-  var mustAnswer = myC && !myC.fin && !E.answered(r, S.me); // the admin racing too: answer first, then see the others
-  var key = g.seq + ':' + (mustAnswer ? 'm' : '') + act.map(function (e) { return e.id + e.ans + e.i + e.mk; }).join(',');
+  var groups = E.adminView(r, QS), myC = g.cars[S.me];
+  var myKey = myC && !E.isDone(myC) && !E.answered(r, S.me) ? (myC.pit ? null : 'cp|' + myC.q) : null; // admin racing too: his own question stays hidden until he answers
+  var key = g.seq + ':' + (myKey || '') + groups.map(function (gr) { return gr.key + '=' + gr.list.map(function (e) { return e.id + e.ans + e.i; }).join('.'); }).join(',');
   if (S.admKey === key) return; S.admKey = key;
-  var ansN = act.filter(function (e) { return e.ans; }).length, mkN = act.filter(function (e) { return e.mk; }).length;
-  var h = '<div class="card admin"><div class="admh"><b>🛡️ അഡ്മിൻ</b><span class="small">ചോദ്യം ' + (g.r + 1) + '/' + E.ROUNDS + ' · ഉത്തരം ' + ansN + '/' + act.length + ' · തീരുമാനിച്ചത് ' + mkN + '/' + act.length + '</span></div>';
-  if (mustAnswer) { el.innerHTML = h + '<p class="mut">ആദ്യം നിങ്ങളുടെ ഉത്തരം അമർത്തുക. അതിനു ശേഷം ആരൊക്കെ എന്ത് അമർത്തി എന്ന് ഇവിടെ കാണാം.</p></div>'; return; }
-  var main = E.questionFor(r, g.order.filter(function (id) { return !g.cars[id].pit; })[0] || g.order[0], QS).q;
-  if (main) h += '<div class="admq">ആപ്പിലെ ശരിയുത്തരം: <b>' + esc(main.o[main.a]) + '</b></div>';
-  var first = po.firstOk ? r.players[po.firstOk] : null;
-  h += '<div class="first">' + (first ? '🥇 ആദ്യം ശരി അമർത്തിയത്: <b>' + esc(first.name) + '</b>' : 'ഇതുവരെ ആരും ശരി അമർത്തിയിട്ടില്ല') + '</div>';
-  var n = 0, okRank = 0;
-  h += act.map(function (e) {
-    var p = r.players[e.id] || {}, q = e.x.q || { o: [] };
-    var cls = 'arow' + (e.mk === 1 ? ' mok' : e.mk === 2 ? ' mbad' : e.mk === 3 ? ' mna' : '');
-    var who = '<span class="anum">' + (e.ans ? (++n) : '…') + '</span><i class="dot" style="background:' + col(p.col) + '"></i><b class="anm">' + esc(p.name) + (e.id === S.me ? ' (ഞാൻ)' : '') + (p.bot ? ' 🤖' : '') + '</b>';
-    if (!e.ans) return '<div class="' + cls + '">' + who + '<span class="small">' + (e.mk === 3 ? 'ഒഴിവാക്കി' : 'ആലോചിക്കുന്നു…') + '</span></div>';
-    var info = '<div class="ainfo">' + (e.pit ? '🔧 റിപ്പയർ: ' + esc(q.q) + '<br>' : '') + 'അമർത്തിയത്: <b>' + esc(q.o[e.i]) + '</b> ' + (e.appOk ? '<span class="tag okt">ആപ്പിൽ ശരി' + (e.pit ? '' : ' · ക്രമം ' + (++okRank)) + '</span>' : '<span class="tag badt">ആപ്പിൽ തെറ്റ്</span>') + (e.pit ? '<br>ശരി: ' + esc(q.o[q.a]) : '') + '</div>';
-    var btns = '<div class="abtn"><button class="btn sm ' + (e.mk === 1 ? '' : 'sec') + '" data-act="mark" data-id="' + esc(e.id) + '" data-v="' + (e.mk === 1 ? 0 : 1) + '">✅ ശരി, മുന്നോട്ട്</button><button class="btn sm ' + (e.mk === 2 ? 'red' : 'sec') + '" data-act="mark" data-id="' + esc(e.id) + '" data-v="' + (e.mk === 2 ? 0 : 2) + '">❌ തെറ്റ്, പിറ്റ് സ്റ്റോപ്പ്</button></div>';
-    return '<div class="' + cls + '">' + who + info + btns + '</div>';
+  var all = [].concat.apply([], groups.map(function (gr) { return gr.list; })), waitN = all.filter(function (e) { return e.ans; }).length;
+  var h = '<div class="card admin"><div class="admh"><b>🛡️ അഡ്മിൻ</b><span class="small">തീരുമാനം കാത്തിരിക്കുന്നവർ: ' + waitN + '</span></div><p class="small">ഒരാൾക്ക് «ശരി» കൊടുത്താൽ ആ ആളുടെ കാർ മാത്രം നീങ്ങും, അയാൾക്ക് ഉടൻ അടുത്ത ചോദ്യം. മറ്റുള്ളവർ അവരുടെ ചോദ്യത്തിൽ തന്നെ നിൽക്കും.</p>';
+  if (!groups.length) h += '<p class="mut">എല്ലാ കാറുകളും കഴിഞ്ഞു.</p>';
+  h += groups.map(function (gr) {
+    var q = gr.x.q || { o: [] }, hide = myKey && gr.key === myKey;
+    var head = '<div class="grh">' + (gr.pit ? '🔧 റിപ്പയർ ചോദ്യം' : 'ചോദ്യം ' + (gr.n + 1) + '/' + E.ROUNDS) + ' · ' + gr.list.length + ' കാർ</div>';
+    if (hide) return '<div class="grp">' + head + '<p class="mut">ആദ്യം നിങ്ങളുടെ ഉത്തരം അമർത്തുക. അതിനു ശേഷം ഈ ചോദ്യത്തിൽ ആരൊക്കെ എന്ത് അമർത്തി എന്ന് കാണാം.</p></div>';
+    var first = gr.firstOk ? r.players[gr.firstOk] : null, n = 0, okRank = 0;
+    var x = head + '<div class="admq">' + esc(q.q) + '<br>ആപ്പിലെ ശരിയുത്തരം: <b>' + esc(q.o[q.a]) + '</b></div>' +
+      (gr.waiting ? '<div class="first">' + (first ? '🥇 ഈ ചോദ്യത്തിൽ ആദ്യം ശരി അമർത്തിയത്: <b>' + esc(first.name) + '</b>' : 'ഈ ചോദ്യത്തിൽ ഇതുവരെ ആരും ശരി അമർത്തിയിട്ടില്ല') + '</div>' : '');
+    x += gr.list.map(function (e) {
+      var p = r.players[e.id] || {};
+      var who = '<span class="anum">' + (e.ans ? (++n) : '…') + '</span><i class="dot" style="background:' + col(p.col) + '"></i><b class="anm">' + esc(p.name) + (e.id === S.me ? ' (ഞാൻ)' : '') + (p.bot ? ' 🤖' : '') + '</b>';
+      if (!e.ans) return '<div class="arow"><div>' + who + ' <span class="small">ആലോചിക്കുന്നു…</span></div></div>';
+      var info = '<div class="ainfo">അമർത്തിയത്: <b>' + esc(q.o[e.i]) + '</b> ' + (e.appOk ? '<span class="tag okt">ആപ്പിൽ ശരി · ക്രമം ' + (++okRank) + '</span>' : '<span class="tag badt">ആപ്പിൽ തെറ്റ്</span>') + '</div>';
+      var btns = '<div class="abtn"><button class="btn sm" data-act="mark" data-id="' + esc(e.id) + '" data-k="' + esc(e.x.key) + '" data-v="1">✅ ശരി, മുന്നോട്ട്</button><button class="btn sm red" data-act="mark" data-id="' + esc(e.id) + '" data-k="' + esc(e.x.key) + '" data-v="2">❌ തെറ്റ്, പിറ്റ് സ്റ്റോപ്പ്</button></div>';
+      return '<div class="arow">' + who + info + btns + '</div>';
+    }).join('');
+    return '<div class="grp">' + x + '</div>';
   }).join('');
-  var left = act.filter(function (e) { return !e.ans; }).length, unm = act.filter(function (e) { return e.ans && !e.mk; }).length;
-  if (unm > 1) h += '<button class="btn sec sm wide" data-act="markApp">ബാക്കി ' + unm + ' പേർക്ക് ആപ്പ് ഉത്തരം പോലെ അടയാളപ്പെടുത്തുക</button>';
-  if (left) h += '<p class="small">' + left + ' പേർ ഇനിയും ഉത്തരം നൽകിയിട്ടില്ല. എല്ലാവരും ഉത്തരം നൽകിയാൽ മാത്രമേ ഫലം കാണിക്കാൻ പറ്റൂ.</p>' + (S.solo ? '' : '<button class="btn sec sm wide" data-act="skip">⏭️ ഉത്തരം നൽകാത്തവരെ ഈ ചോദ്യത്തിൽ ഒഴിവാക്കുക</button>');
-  var all = E.allMarked(r);
-  h += '<button class="btn gold" data-act="resolve"' + (all ? '' : ' disabled') + '>' + (all ? '🏁 ഫലം കാണിക്കുക, അടുത്ത ചോദ്യം' : 'എല്ലാവർക്കും ശരി / തെറ്റ് കൊടുക്കുക') + '</button></div>';
-  el.innerHTML = h;
-}
-function markApp() {
-  var r = S.room, list = E.pressOrder(r, QS).list.filter(function (e) { return e.ans && !e.mk; });
-  list.reduce(function (p, e) { return p.then(function () { return dispatch({ type: 'mark', pid: e.id, v: e.appOk ? 1 : 2 }, true); }); }, Promise.resolve());
+  el.innerHTML = h + '</div>';
 }
 function resText(x) {
   if (x.k === 'ok') return (x.n ? '🔥 നൈട്രോ ബൂസ്റ്റ്! ' : '✅ അഡ്മിൻ: ശരി! ') + '+' + x.d + ' ചുവട്' + (x.o ? ' (ശരി കിട്ടിയവരിൽ ക്രമം ' + x.o + ')' : '') + (x.lo ? ' (ബാറ്ററി കുറവ്, വേഗം കുറഞ്ഞു)' : '') + (x.nn ? ' · നൈട്രോയ്ക്ക് ബാറ്ററി പോരാ' : '') + (x.fin ? ' · 🏁 ഫിനിഷ്! സ്ഥാനം ' + x.fin : '');
@@ -851,10 +830,7 @@ document.addEventListener('click', function (ev) {
   else if (a === 'start') dispatch({ type: 'start', seed: (Math.random() * 4294967295) >>> 0 });
   else if (a === 'reset') dispatch({ type: 'reset' });
   else if (a === 'ans') answer(+b.dataset.i);
-  else if (a === 'mark') dispatch({ type: 'mark', pid: b.dataset.id, v: +b.dataset.v });
-  else if (a === 'markApp') markApp();
-  else if (a === 'skip') { if (confirm('ഉത്തരം നൽകാത്തവരെ ഈ ചോദ്യത്തിൽ ഒഴിവാക്കണോ? അവരുടെ കാർ ഈ തവണ നീങ്ങില്ല.')) dispatch({ type: 'skip' }); }
-  else if (a === 'resolve') dispatch({ type: 'resolve' });
+  else if (a === 'mark') { b.disabled = true; dispatch({ type: 'mark', pid: b.dataset.id, k: b.dataset.k, v: +b.dataset.v }); }
   else if (a === 'claimRoom') { S.claimFailed = false; claimRoom(); }
   else if (a === 'editor') { S.view = 'editor'; render(); try { window.scrollTo(0, 0); } catch (e) {} }
   else if (a === 'home') { S.view = 'home'; render(); try { window.scrollTo(0, 0); } catch (e) {} }
@@ -869,7 +845,7 @@ document.addEventListener('click', function (ev) {
   else if (a === 'edEdit') edEdit(+b.dataset.n, b.dataset.id);
   else if (a === 'edDel') edDel(+b.dataset.n, b.dataset.id);
   else if (a === 'edCancel') { edReset(); render(); }
-  else if (a === 'speakQ') { var g = S.room.g; var x = E.questionFor(S.room, g.cars[S.me] && !g.cars[S.me].fin ? S.me : g.order[0], QS); var was = voiceOn(); if (!was) LS.set('zrr_voice', true); speakQ(x.q); if (!was) LS.set('zrr_voice', false); }
+  else if (a === 'speakQ') { var x = E.questionFor(S.room, S.me, QS); if (!x || !x.q) return; var was = voiceOn(); if (!was) LS.set('zrr_voice', true); speakQ(x.q); if (!was) LS.set('zrr_voice', false); }
   else if (a === 'sound') { LS.set('zrr_sound', !soundOn()); toast(soundOn() ? 'എഞ്ചിൻ ശബ്ദം ഓൺ' : 'എഞ്ചിൻ ശബ്ദം ഓഫ്', true); if (soundOn()) sfx('vroom'); render(); }
   else if (a === 'voice') { LS.set('zrr_voice', !voiceOn()); if (!voiceOn()) try { speechSynthesis.cancel(); } catch (e) {} toast(voiceOn() ? 'ചോദ്യം ഉറക്കെ വായിക്കും' : 'ശബ്ദം ഓഫ്', true); render(); }
   else if (a === 'chatToggle') chatToggle();

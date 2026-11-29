@@ -1,16 +1,18 @@
-/* Zaman Repair Rally - race engine (v3)
+/* Zaman Repair Rally - race engine (v3.1)
  * Pure rules shared by Solo and Multiplayer. Solo applies actions to a local
  * copy; multiplayer applies the SAME actions inside a Firebase transaction.
  * Questions: questions.js (the same file as Zaman Cricket Quiz, sets 1-2) plus
  * custom OPTIONAL sets 3, 4, ... added in the app (Firebase rallyQ/).
- * v3 rules: no answer time limit and no reading time. Answering does not move a car.
- * The game admin marks every car (ശരി / തെറ്റ്) after testing outside the app, then shows the result.
- * Among the cars marked correct, the first to press the app's correct option gets the most steps.
+ * v3.1 rules: no answer time limit and no reading time. Answering does not move a car.
+ * Every car has its OWN question number. The game admin tests outside the app and marks one car:
+ *  ശരി = that car alone moves +5 and gets its next question at once (nobody waits for anybody);
+ *  തെറ്റ് = that car goes to the pit stop and gets a repair question; when the admin approves the repair
+ *  the car is back on the track and gets its next question. Who is ahead = who was approved more.
  */
 (function (root) {
   'use strict';
   var LAPS = 3, CPS = 10, ROUNDS = LAPS * CPS, LAP_STEPS = 50, FINISH = LAPS * LAP_STEPS;
-  var MAX_RACERS = 11, MIN_RACERS = 2, SET_SIZE = 30, MAX_PLAYERS = 40, ROOM_V = 3, FIRST_CUSTOM = 3;
+  var MAX_RACERS = 11, MIN_RACERS = 2, SET_SIZE = 30, MAX_PLAYERS = 40, ROOM_V = 4, FIRST_CUSTOM = 3;
   var REVEAL_MS = 4500, COUNT_MS = 3000, READ_MS = 0; // v3: no reading time, no answer time limit
   var NITRO_EVERY = 3, NITRO_BONUS = 3, NITRO_COST = 12, NITRO_MIN = 15;
   var BAT_START = 100, BAT_DRIVE = 4, BAT_OK = 6, BAT_TOPIC = 14, BAT_WRONG = 15, BAT_LOW = 20, BAT_PIT = 60;
@@ -22,11 +24,11 @@
     { key: 'PICTURE IDENTIFYING', ml: 'ചിത്രം തിരിച്ചറിയൽ', re: /^PICTURE/ }
   ];
   // steps by ORDER among the cars the admin marked correct (1st, 2nd, 3rd, everyone after)
-  var RANK_STEPS = [5, 4, 3], MIN_STEPS = 2;
+  var STEP = 5; // every approved answer: +5 (30 approvals x 5 = 150 = finish; nitro is a bonus, low battery -1)
   var COLORS = ['#e53935', '#1e88e5', '#fdd835', '#43a047', '#fb8c00', '#8e24aa', '#00acc1', '#f06292', '#ffffff', '#6d4c41', '#c0ca33'];
   var COLOR_ML = ['ചുവപ്പ്', 'നീല', 'മഞ്ഞ', 'പച്ച', 'ഓറഞ്ച്', 'വയലറ്റ്', 'സിയാൻ', 'പിങ്ക്', 'വെള്ള', 'ബ്രൗൺ', 'ലൈം'];
   var TOPIC = /ബാറ്ററ|ചാർജ|പവർ|വോൾട്ട|battery|charg|power|volt|mah/i;
-  var MK_OK = 1, MK_BAD = 2, MK_NONE = 3; // admin marks: correct / wrong / skipped (no answer)
+  var MK_OK = 1, MK_BAD = 2; // admin marks: correct / wrong
 
   function setType(name) {
     var n = String(name || '').toUpperCase().replace(/\s+/g, ' ').trim();
@@ -100,10 +102,10 @@
     Object.keys(room.players).forEach(function (id) { var p = room.players[id]; if (!p.role) p.role = 's'; if (p.col == null) p.col = 0; });
     var g = room.g;
     if (g) {
-      g.order = g.order || []; g.cars = g.cars || {}; g.ans = g.ans || {}; g.mk = g.mk || {}; g.res = g.res || {}; g.miss = g.miss || {}; g.pool = g.pool || []; g.pq = g.pq || {}; g.prank = g.prank || []; g.qo = g.qo || []; g.qp = g.qp || []; g.pp = g.pp || [];
+      g.order = g.order || []; g.cars = g.cars || {}; g.ans = g.ans || {}; g.miss = g.miss || {}; g.pool = g.pool || []; g.prank = g.prank || []; g.qo = g.qo || []; g.qp = g.qp || []; g.pp = g.pp || [];
       g.order.forEach(function (id) {
         var c = g.cars[id] = g.cars[id] || {};
-        ['d', 'st', 'pit', 'fin', 'ok', 'tt', 'nit', 'brk', 'lane'].forEach(function (k) { c[k] = c[k] || 0; });
+        ['d', 'st', 'pit', 'fin', 'ok', 'tt', 'nit', 'brk', 'lane', 'q', 'pq', 'qa'].forEach(function (k) { c[k] = c[k] || 0; });
         if (c.b == null) c.b = BAT_START;
         if (c.fr == null) c.fr = -1;
         g.miss[id] = g.miss[id] || [];
@@ -131,31 +133,41 @@
   }
   function refOf(set, q, i) { return set + '|' + (q && q.id ? '#' + q.id : i); }
   // question a car must answer this round: the (shuffled) checkpoint question, or its repair question in the pit
+  // the question one car must answer NOW: its own checkpoint question c.q, or its repair question in the pit
+  function qkey(c) { return c.pit ? 'p' + c.pq : 'q' + c.q; }
   function questionFor(room, id, qs) {
     var g = room.g, c = g.cars[id];
     if (!c) return null;
     var x;
-    if (c.pit) { var k = (g.pq[id] || 0) % g.pool.length; x = qOf(qs, g.pool[k], (g.pp || [])[k]); x.pit = true; return x; }
-    if (g.qo && g.qo.length) { x = qOf(qs, g.qo[g.r % g.qo.length], (g.qp || [])[g.r % g.qo.length]); x.pit = false; return x; }
-    return { s: g.set, i: g.r, q: (qs[g.set] || [])[g.r], pit: false, pm: '' };
+    if (c.pit) { var k = (c.pq || 0) % g.pool.length; x = qOf(qs, g.pool[k], (g.pp || [])[k]); x.pit = true; x.key = qkey(c); return x; }
+    if (c.q >= g.qo.length) return null;
+    x = qOf(qs, g.qo[c.q], (g.qp || [])[c.q]); x.pit = false; x.key = qkey(c); return x;
   }
-  function activeIds(room) { var g = room.g; return g.order.filter(function (id) { return !g.cars[id].fin; }); }
-  function waitIds(room) { return activeIds(room).filter(function (id) { var p = room.players[id]; return p && (p.bot || p.online !== false); }); }
-  function answered(room, id) { var a = room.g.ans[id]; return !!(a && a.r === room.g.r); }
-  function allAnswered(room) { return activeIds(room).every(function (id) { return answered(room, id); }); }
-  function marked(room, id) { var m = room.g.mk[id]; return !!(m && m.r === room.g.r && m.v); }
-  function allMarked(room) { return activeIds(room).every(function (id) { return marked(room, id); }); }
+  function isDone(c) { return !!(c.fin || (!c.pit && c.q >= ROUNDS)); }
+  function activeIds(room) { var g = room.g; return g.order.filter(function (id) { return !isDone(g.cars[id]); }); }
+  function answered(room, id) { var a = room.g.ans[id], c = room.g.cars[id]; return !!(a && c && a.k === qkey(c)); }
   function pressAt(an) { return (an && typeof an.at === 'number') ? an.at : (an ? (+an.t || 0) * 1000 : Infinity); }
-  // admin view: every active car in the order they pressed an answer (earliest first), then cars still thinking
-  function pressOrder(room, qs) {
-    var g = room.g, list = activeIds(room).map(function (id) {
-      var an = answered(room, id) ? g.ans[id] : null, x = questionFor(room, id, qs), q = x && x.q;
-      var m = marked(room, id) ? g.mk[id].v : 0;
-      return { id: id, ans: !!an, i: an ? +an.i : -1, at: pressAt(an), t: an ? +an.t || 0 : 0, appOk: !!(an && q && +an.i === q.a), pit: !!g.cars[id].pit, mk: m, x: x };
+  // admin view: active cars grouped by the question they are on now; in each group the press order (earliest first)
+  function adminView(room, qs) {
+    var g = room.g, groups = {}, keys = [];
+    activeIds(room).forEach(function (id) {
+      var c = g.cars[id], x = questionFor(room, id, qs); if (!x) return;
+      var gk = x.pit ? 'pit|' + x.s + '|' + x.i : 'cp|' + c.q;
+      var an = answered(room, id) ? g.ans[id] : null, q = x.q;
+      var e = { id: id, ans: !!an, i: an ? +an.i : -1, at: pressAt(an), t: an ? +an.t || 0 : 0, appOk: !!(an && q && +an.i === q.a), pit: !!c.pit, x: x, n: c.q };
+      if (!groups[gk]) { groups[gk] = { key: gk, pit: !!c.pit, n: c.q, x: x, list: [] }; keys.push(gk); }
+      groups[gk].list.push(e);
     });
-    list.sort(function (A, B) { return (A.ans === B.ans ? 0 : A.ans ? -1 : 1) || A.at - B.at || (A.id < B.id ? -1 : 1); });
-    var firstOk = list.filter(function (e) { return e.appOk; })[0];
-    return { list: list, firstOk: firstOk ? firstOk.id : null };
+    var out = keys.map(function (k) {
+      var gr = groups[k];
+      gr.list.sort(function (A, B) { return (A.ans === B.ans ? 0 : A.ans ? -1 : 1) || A.at - B.at || (A.id < B.id ? -1 : 1); });
+      var f = gr.list.filter(function (e) { return e.appOk; })[0]; gr.firstOk = f ? f.id : null;
+      gr.waiting = gr.list.filter(function (e) { return e.ans; }).length;
+      return gr;
+    });
+    // groups with answers waiting for a decision first, then by how far along they are
+    out.sort(function (A, B) { return (B.waiting ? 1 : 0) - (A.waiting ? 1 : 0) || B.n - A.n || (A.pit ? 1 : 0) - (B.pit ? 1 : 0); });
+    return out;
   }
   function ranking(room) {
     var g = room.g;
@@ -166,9 +178,9 @@
       return B.d - A.d || B.ok - A.ok || A.tt - B.tt || (a < b ? -1 : 1);
     });
   }
-  function startRound(g, base) {
-    g.phase = 'q'; g.ans = {}; g.mk = {}; g.pq = {}; g.qAt = base; g.startAt = base + READ_MS; g.endAt = null;
-    g.order.forEach(function (id) { var c = g.cars[id]; if (c.pit && !c.fin) g.pq[id] = g.pptr++; });
+  function finishIfDone(room) {
+    var g = room.g;
+    if (activeIds(room).length === 0) { room.status = 'finished'; g.phase = 'done'; g.rank = ranking(room); }
   }
 
   function reduce(roomIn, a, qs) {
@@ -221,83 +233,57 @@
       var cars = {};
       ids.forEach(function (id, k) { cars[id] = { d: 0, b: BAT_START, st: 0, pit: 0, fin: 0, fr: -1, ok: 0, tt: 0, nit: 0, brk: 0, lane: k }; });
       room.status = 'racing';
-      room.g = { set: room.set, order: ids, cars: cars, r: 0, phase: 'count', startAt: nowT + COUNT_MS, ans: {}, mk: {}, res: {}, resR: -1, miss: {}, pool: pool, pp: pp2, qo: qo, qp: qp, pptr: 0, pq: {}, finN: 0, seq: 0 };
+      ids.forEach(function (id) { cars[id].q = 0; cars[id].pq = 0; cars[id].qa = nowT + COUNT_MS; });
+      room.g = { set: room.set, order: ids, cars: cars, phase: 'count', startAt: nowT + COUNT_MS, ans: {}, miss: {}, pool: pool, pp: pp2, qo: qo, qp: qp, pptr: 0, finN: 0, seq: 0 };
       return { room: room };
     }
     if (!g) return err('റേസ് ഇല്ല');
-    if (t === 'go') {
+    if (t === 'go') { // countdown over: every car gets its first question (phase 'q' for the whole race: chat stays locked)
       if (g.phase !== 'count' || nowT < g.startAt - 50) return err('wait');
-      startRound(g, g.startAt); g.seq++; return { room: room };
+      g.phase = 'q'; g.order.forEach(function (id) { g.cars[id].qa = g.startAt; }); g.seq++; return { room: room };
     }
-    if (t === 'answer') { // no time limit: an answer is accepted any time while the question is live
-      if (g.phase !== 'q') return err('ഈ ചോദ്യം കഴിഞ്ഞു');
+    if (t === 'answer') { // no time limit; the answer belongs to the car's current question (key)
+      if (g.phase !== 'q') return err('റേസ് ഇല്ല');
       var aw = (a.by === 'solo' && a.pid) ? a.pid : a.by;
-      var c0 = g.cars[aw]; if (!c0 || c0.fin) return err('?');
+      var c0 = g.cars[aw]; if (!c0 || isDone(c0)) return err('?');
       if (answered(room, aw)) return err('ഉത്തരം നൽകിക്കഴിഞ്ഞു');
-      g.ans[aw] = { r: g.r, i: +a.i, t: Math.max(0, +a.t || 0), at: typeof a.at === 'number' ? a.at : nowT };
+      if (a.k != null && a.k !== qkey(c0)) return err('ഈ ചോദ്യം മാറി');
+      g.ans[aw] = { k: qkey(c0), i: +a.i, t: Math.max(0, +a.t || 0), at: typeof a.at === 'number' ? a.at : nowT };
       return { room: room };
     }
-    if (t === 'mark') { // admin: v 1 = ശരി, മുന്നോട്ട് · 2 = തെറ്റ്, പിറ്റ് സ്റ്റോപ്പ് · 0 = undo
+    if (t === 'mark') { // admin decides ONE car now: 1 = ശരി, മുന്നോട്ട് (move + next question) · 2 = തെറ്റ്, പിറ്റ് സ്റ്റോപ്പ്
       if (!isAdmin(room, a.by)) return err('അഡ്മിന് മാത്രം');
       if (g.phase !== 'q') return err('wait');
-      var mc = g.cars[a.pid]; if (!mc || mc.fin) return err('?');
-      var v = +a.v;
-      if (!v) { delete g.mk[a.pid]; return { room: room }; }
-      if (v !== MK_OK && v !== MK_BAD) return err('?');
-      if (!answered(room, a.pid)) return err('ഉത്തരം നൽകിയിട്ടില്ല');
-      g.mk[a.pid] = { r: g.r, v: v }; return { room: room };
-    }
-    if (t === 'skip') { // admin: cars that never answered (offline / not responding) are skipped this round
-      if (!isAdmin(room, a.by)) return err('അഡ്മിന് മാത്രം');
-      if (g.phase !== 'q') return err('wait');
-      activeIds(room).forEach(function (id) { if (!answered(room, id)) g.mk[id] = { r: g.r, v: MK_NONE }; });
-      return { room: room };
-    }
-    if (t === 'resolve') { // admin presses «ഫലം കാണിക്കുക» after marking every car
-      if (!isAdmin(room, a.by)) return err('അഡ്മിന് മാത്രം');
-      if (g.phase !== 'q') return err('wait');
-      if (!allMarked(room)) return err('എല്ലാവർക്കും ശരി / തെറ്റ് അടയാളപ്പെടുത്തുക');
+      var id = a.pid, c = g.cars[id]; if (!c || isDone(c)) return err('?');
+      var v = +a.v; if (v !== MK_OK && v !== MK_BAD) return err('?');
+      if (!answered(room, id)) return err('ഉത്തരം നൽകിയിട്ടില്ല');
+      if (a.k != null && a.k !== qkey(c)) return err('ഈ ചോദ്യം മാറി');
+      var an = g.ans[id], x = questionFor(room, id, qs), q = x.q || { q: '', o: [] };
+      var lr = { k: '', d: 0, c: +an.i, s: x.s, i: x.i, pm: x.pm || '', q: c.q, at: nowT };
       g.prank = ranking(room);
-      var po = pressOrder(room, qs).list, res = {}, finishers = [];
-      // racing (non-pit) cars marked correct: app-correct presses first, each group by who pressed first
-      var movers = po.filter(function (e) { return e.mk === MK_OK && !e.pit; })
-        .sort(function (A, B) { return (A.appOk === B.appOk ? 0 : A.appOk ? -1 : 1) || A.at - B.at; });
-      var place = {}; movers.forEach(function (e, k) { place[e.id] = k + 1; });
-      po.forEach(function (e) {
-        var id = e.id, c = g.cars[id], x = e.x, q = x.q || { q: '', o: [] }, m = e.mk;
-        var r = { k: '', d: 0, c: e.i, s: x.s, i: x.i, pm: x.pm || '' };
-        if (m === MK_OK) c.tt += e.t;
-        if (c.pit) {
-          if (m === MK_OK) { c.pit = 0; c.b = Math.max(c.b, BAT_PIT); r.k = 'fix'; c.ok++; }
-          else { r.k = m === MK_NONE ? 'na' : 'pitfail'; if (m === MK_BAD) g.miss[id].push({ s: x.s, i: x.i, c: e.i, p: 1, pm: x.pm || '' }); }
-        } else if (m === MK_OK) {
-          var pl = place[id], steps = RANK_STEPS[pl - 1] || MIN_STEPS;
-          if (c.b < BAT_LOW) { steps = Math.max(1, steps - 1); r.lo = 1; }
-          c.b = Math.min(100, c.b + BAT_OK + (TOPIC.test((q.q || '') + ' ' + ((q.o || [])[q.a] || '')) ? BAT_TOPIC : 0));
-          c.b = Math.max(0, c.b - BAT_DRIVE);
-          c.st++; c.ok++;
-          if (c.st % NITRO_EVERY === 0) {
-            if (c.b >= NITRO_MIN) { steps += NITRO_BONUS; c.b -= NITRO_COST; c.nit++; r.n = 1; }
-            else r.nn = 1; // nitro earned, battery too low
-          }
-          r.d = steps; r.k = 'ok'; r.o = pl; c.d += steps;
-          if (c.d >= FINISH) finishers.push({ id: id, o: pl });
-        } else if (m === MK_BAD) {
-          c.b = Math.max(0, c.b - BAT_WRONG); c.st = 0; c.pit = 1; c.brk++;
-          r.k = 'wrong'; if (!e.appOk) r.aw = 1; // aw: the app option was wrong too
-          g.miss[id].push({ s: x.s, i: x.i, c: e.i, pm: x.pm || '' });
-        } else { r.k = 'na'; c.st = 0; } // skipped: no answer, the car waits (no move, no pit)
-        res[id] = r;
-      });
-      finishers.sort(function (x, y) { return x.o - y.o; }).forEach(function (f) { g.finN++; g.cars[f.id].fin = g.finN; g.cars[f.id].fr = g.r; res[f.id].fin = g.finN; });
-      g.res = res; g.resR = g.r; g.ans = {}; g.mk = {}; g.phase = 'rev'; g.revEnd = nowT + REVEAL_MS; g.seq++;
-      g.over = (activeIds(room).length === 0 || g.r >= ROUNDS - 1) ? 1 : 0;
-      return { room: room };
-    }
-    if (t === 'next') {
-      if (g.phase !== 'rev' || nowT < g.revEnd - 50) return err('wait');
-      if (g.over) { room.status = 'finished'; g.phase = 'done'; g.rank = ranking(room); g.seq++; return { room: room }; }
-      g.r++; startRound(g, g.revEnd); g.seq++;
+      if (c.pit) {
+        if (v === MK_OK) { c.pit = 0; c.b = Math.max(c.b, BAT_PIT); c.ok++; c.q++; lr.k = 'fix'; } // repaired: next checkpoint question
+        else { c.pq = g.pptr++; lr.k = 'pitfail'; g.miss[id].push({ s: x.s, i: x.i, c: +an.i, p: 1, pm: x.pm || '' }); } // another repair question
+      } else if (v === MK_OK) {
+        var steps = STEP;
+        if (c.b < BAT_LOW) { steps = Math.max(1, steps - 1); lr.lo = 1; }
+        c.b = Math.min(100, c.b + BAT_OK + (TOPIC.test((q.q || '') + ' ' + ((q.o || [])[q.a] || '')) ? BAT_TOPIC : 0));
+        c.b = Math.max(0, c.b - BAT_DRIVE);
+        c.st++; c.ok++; c.tt += +an.t || 0;
+        if (c.st % NITRO_EVERY === 0) {
+          if (c.b >= NITRO_MIN) { steps += NITRO_BONUS; c.b -= NITRO_COST; c.nit++; lr.n = 1; }
+          else lr.nn = 1; // nitro earned, battery too low
+        }
+        c.d += steps; c.q++; lr.d = steps; lr.k = 'ok';
+        if (c.d >= FINISH) { g.finN++; c.fin = g.finN; c.fr = c.q - 1; lr.fin = c.fin; }
+      } else {
+        c.b = Math.max(0, c.b - BAT_WRONG); c.st = 0; c.pit = 1; c.brk++; c.pq = g.pptr++;
+        lr.k = 'wrong'; if (+an.i !== q.a) lr.aw = 1;
+        g.miss[id].push({ s: x.s, i: x.i, c: +an.i, pm: x.pm || '' });
+      }
+      lr.n2 = (c.lr && c.lr.n2 || 0) + 1; c.lr = lr; c.qa = nowT;
+      delete g.ans[id]; g.seq++;
+      finishIfDone(room);
       return { room: room };
     }
     if (t === 'reset') {
@@ -309,13 +295,13 @@
 
   var api = {
     LAPS: LAPS, CPS: CPS, ROUNDS: ROUNDS, LAP_STEPS: LAP_STEPS, FINISH: FINISH, MAX_RACERS: MAX_RACERS, MIN_RACERS: MIN_RACERS, SET_SIZE: SET_SIZE, ROOM_V: ROOM_V, FIRST_CUSTOM: FIRST_CUSTOM,
-    REVEAL_MS: REVEAL_MS, COUNT_MS: COUNT_MS, READ_MS: READ_MS, NITRO_EVERY: NITRO_EVERY, NITRO_BONUS: NITRO_BONUS, BAT_LOW: BAT_LOW, BAT_PIT: BAT_PIT, RANK_STEPS: RANK_STEPS, MIN_STEPS: MIN_STEPS,
-    MK_OK: MK_OK, MK_BAD: MK_BAD, MK_NONE: MK_NONE,
+    REVEAL_MS: REVEAL_MS, COUNT_MS: COUNT_MS, READ_MS: READ_MS, NITRO_EVERY: NITRO_EVERY, NITRO_BONUS: NITRO_BONUS, BAT_LOW: BAT_LOW, BAT_PIT: BAT_PIT, STEP: STEP,
+    MK_OK: MK_OK, MK_BAD: MK_BAD,
     COLORS: COLORS, COLOR_ML: COLOR_ML, SET_TYPES: SET_TYPES,
     setType: setType, isMcq: isMcq, listSets: listSets, setPlayable: setPlayable, setNumber: setNumber, optName: optName,
     customSets: customSets, mergeSets: mergeSets, nextCustomSet: nextCustomSet,
-    newRoom: newRoom, normalize: normalize, reduce: reduce, racerIds: racerIds, ranking: ranking, questionFor: questionFor, qOf: qOf, permute: permute,
-    activeIds: activeIds, waitIds: waitIds, answered: answered, allAnswered: allAnswered, marked: marked, allMarked: allMarked, pressOrder: pressOrder, isAdmin: isAdmin, clone: clone
+    newRoom: newRoom, normalize: normalize, reduce: reduce, racerIds: racerIds, ranking: ranking, questionFor: questionFor, qOf: qOf, permute: permute, qkey: qkey, isDone: isDone,
+    activeIds: activeIds, answered: answered, adminView: adminView, isAdmin: isAdmin, clone: clone
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Engine = api;
 })(this);

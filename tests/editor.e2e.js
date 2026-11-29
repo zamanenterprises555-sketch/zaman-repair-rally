@@ -63,13 +63,13 @@ const H = require('./_h'); const { ok } = H; const FX = __dirname + '/fixtures/'
   ok(!!(await q3.$('[data-set="OPTIONAL QUESTIONS 3"]')), 'another phone: set 3 playable');
   await q3.click('[data-set="OPTIONAL QUESTIONS 3"]'); await q3.fill('#nameIn', 'സിയാദ്'); await q3.selectOption('#soloBots', '2'); await q3.click('[data-act=solo]');
   let found = false;
-  for (let r = 0; r < 6 && !found; r++) {
-    const s = await H.until(q3, s => s.phase === 'q' && s.r === r, 12000);
+  for (let r = 0; r < 8 && !found; r++) {
+    await H.until(q3, s => s.phase === 'q' && s.car && s.car.q === r, 12000);
     const hasImg = await q3.evaluate(() => { const x = ZRR.E.questionFor(ZRR.S.room, ZRR.S.me, ZRR.qs()); return !!(x.q && x.q.img); });
-    if (hasImg) { await q3.waitForFunction(() => { const i = document.querySelector('.qimg img'); return i && i.complete && i.naturalWidth > 0; }, null, { timeout: 8000 }); found = true; await H.shot(q3, 'v3-14-race-image-question.png'); break; }
-    const a = await H.correct(q3); await q3.click(`[data-act=ans][data-i="${a}"]`);
-    await q3.evaluate(() => { const g = ZRR.S.room.g; g.order.forEach(id => { if (ZRR.S.room.players[id].bot && !ZRR.E.answered(ZRR.S.room, id)) { const x = ZRR.E.questionFor(ZRR.S.room, id, ZRR.qs()); ZRR.dispatch({ type: 'answer', pid: id, i: x.q.a, t: 1, at: Date.now() }, true); } }); });
-    await q3.waitForTimeout(200); await q3.click('[data-act=markApp]'); await q3.waitForTimeout(300); await q3.click('[data-act=resolve]');
+    if (hasImg) { await q3.waitForFunction(() => { const i = document.querySelector('.qcard .qimg img'); return i && i.complete && i.naturalWidth > 0; }, null, { timeout: 8000 }); found = true; await H.shot(q3, 'v3-14-race-image-question.png'); break; }
+    const me = await q3.evaluate(() => ZRR.S.me);
+    await q3.click(`[data-act=ans][data-i="${await H.correct(q3)}"]`); await q3.waitForTimeout(200);
+    await q3.click(`[data-act=mark][data-id="${me}"][data-v="1"]`); await q3.waitForTimeout(300);
   }
   ok(found, 'race on set 3 shows the uploaded image on another phone');
   // delete

@@ -15,15 +15,17 @@ const H = require('./_h'); const { ok } = H;
   await A.click('[data-act=start]');
   let s = await H.until(A, s => s.phase === 'q', 15000); ok(s.n === 11, 'race with 11 cars');
   await Promise.all(pages.slice(0, 11).map(async p => { await H.until(p, s => s.phase === 'q', 10000); await p.waitForSelector('[data-act=ans]', { timeout: 10000 }); return p.evaluate(() => { const a = ZRR.E.questionFor(ZRR.S.room, ZRR.S.me, ZRR.qs()).q.a; document.querySelector('[data-act=ans][data-i="' + a + '"]').click(); }); }));
-  for (let i = 0; i < 60; i++) { if (await A.evaluate(() => ZRR.E.allAnswered(ZRR.S.room))) break; await A.waitForTimeout(200); }
-  ok(await A.evaluate(() => ZRR.E.allAnswered(ZRR.S.room)), 'all 11 simultaneous answers arrived');
-  await A.waitForSelector('[data-act=markApp]'); await A.click('[data-act=markApp]');
-  for (let i = 0; i < 60; i++) { if (await A.evaluate(() => ZRR.E.allMarked(ZRR.S.room))) break; await A.waitForTimeout(200); }
-  await A.waitForTimeout(400); await A.click('[data-act=resolve]');
-  s = await H.until(A, s => s.phase === 'rev', 15000);
-  const res = await A.evaluate(() => { const g = ZRR.S.room.g; return g.order.map(id => g.res[id]).filter(x => x.k === 'ok').sort((x, y) => x.o - y.o).map(x => x.d); });
-  ok(res.length === 11 && res.join() === '5,4,3,2,2,2,2,2,2,2,2', 'all 11 counted, steps by press order: ' + res.join(','));
-  await A.waitForTimeout(500); await H.shot(A, 'v3-mp-25-11-cars-result.png');
+  for (let i = 0; i < 60; i++) { if (await A.evaluate(() => Object.keys(ZRR.S.room.g.ans).length === 11)) break; await A.waitForTimeout(200); }
+  ok(await A.evaluate(() => Object.keys(ZRR.S.room.g.ans).length === 11), 'all 11 simultaneous answers arrived');
+  const ids = await A.evaluate(() => ZRR.S.room.g.order);
+  // approve them one by one (admin racing too: he answered first above); each one alone moves to question 2
+  for (const [k, id] of ids.entries()) {
+    await A.waitForSelector(`[data-act=mark][data-id="${id}"][data-v="1"]`); await A.click(`[data-act=mark][data-id="${id}"][data-v="1"]`); await A.waitForTimeout(250);
+    if (k === 4) { const q = await A.evaluate(() => ZRR.S.room.g.order.map(id => ZRR.S.room.g.cars[id].q)); ok(q.filter(x => x === 1).length === 5 && q.filter(x => x === 0).length === 6, 'after 5 approvals: 5 cars on question 2, 6 still on question 1'); }
+  }
+  s = await H.until(A, s => true); const qs = await A.evaluate(() => ZRR.S.room.g.order.map(id => ZRR.S.room.g.cars[id].q + ':' + ZRR.S.room.g.cars[id].d));
+  ok(qs.every(x => x === '1:5'), 'all 11 approved: each +5 and on question 2');
+  await A.waitForTimeout(500); await H.shot(A, 'v3-mp-27-11-cars.png');
   const errs = pages.reduce((a, p) => a.concat(p.errs), []); ok(errs.length === 0, 'no page errors ' + JSON.stringify(errs.slice(0, 3)));
   await b.close(); H.done();
 })();
