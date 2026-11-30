@@ -1,4 +1,4 @@
-/* Zaman Repair Rally - race engine (v3.1)
+/* Zaman Repair Rally - race engine (v3.2)
  * Pure rules shared by Solo and Multiplayer. Solo applies actions to a local
  * copy; multiplayer applies the SAME actions inside a Firebase transaction.
  * Questions: questions.js (the same file as Zaman Cricket Quiz, sets 1-2) plus
@@ -8,11 +8,15 @@
  *  ശരി = that car alone moves +5 and gets its next question at once (nobody waits for anybody);
  *  തെറ്റ് = that car goes to the pit stop and gets a repair question; when the admin approves the repair
  *  the car is back on the track and gets its next question. Who is ahead = who was approved more.
+ * v3.2: the room admin (PIN phone) has NO car. The admin decides ONE person at a time, in answer order
+ *  (queue = everyone waiting, earliest press first). Marks per checkpoint question, by order of ശരി:
+ *  5, 3, 2, then 1. തെറ്റ് = 0 (takes no slot). Repair questions = 0. Racers in a room need a 10-digit phone.
  */
 (function (root) {
   'use strict';
   var LAPS = 3, CPS = 10, ROUNDS = LAPS * CPS, LAP_STEPS = 50, FINISH = LAPS * LAP_STEPS;
-  var MAX_RACERS = 11, MIN_RACERS = 2, SET_SIZE = 30, MAX_PLAYERS = 40, ROOM_V = 4, FIRST_CUSTOM = 3;
+  var MAX_RACERS = 11, MIN_RACERS = 2, SET_SIZE = 30, MAX_PLAYERS = 40, ROOM_V = 5, FIRST_CUSTOM = 3;
+  var MARKS = [5, 3, 2], MARK_REST = 1;
   var REVEAL_MS = 4500, COUNT_MS = 3000, READ_MS = 0; // v3: no reading time, no answer time limit
   var NITRO_EVERY = 3, NITRO_BONUS = 3, NITRO_COST = 12, NITRO_MIN = 15;
   var BAT_START = 100, BAT_DRIVE = 4, BAT_OK = 6, BAT_TOPIC = 14, BAT_WRONG = 15, BAT_LOW = 20, BAT_PIT = 60;
@@ -80,8 +84,12 @@
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
   function rnd(seed) { var s = (seed >>> 0) || 1; return function () { s ^= s << 13; s >>>= 0; s ^= s >> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }; }
 
+  function validPh(ph) { return /^[6-9][0-9]{9}$/.test(String(ph || '')); }
+  function cleanPh(ph) { var d = String(ph || '').replace(/\D/g, ''); if (d.length === 12 && d.slice(0, 2) === '91') d = d.slice(2); if (d.length === 11 && d.charAt(0) === '0') d = d.slice(1); return d; }
+  function marksFor(slot) { return slot < MARKS.length ? MARKS[slot] : MARK_REST; }
+  // racers = players with a car. The room admin never has a car (controller only).
   function racerIds(room) {
-    return Object.keys(room.players || {}).filter(function (id) { return room.players[id].role === 'r'; })
+    return Object.keys(room.players || {}).filter(function (id) { return room.players[id].role === 'r' && id !== room.adm; })
       .sort(function (a, b) { return (room.players[a].joinedAt || 0) - (room.players[b].joinedAt || 0) || (a < b ? -1 : 1); });
   }
   function freeColor(room) {
@@ -92,20 +100,21 @@
   function newRoom(o) {
     var r = { v: ROOM_V, code: o.code, host: o.pid, createdAt: o.now || 0, solo: !!o.solo, status: 'lobby', set: o.set || 'OPTIONAL QUESTIONS 1', players: {} };
     if (o.adm) r.adm = o.adm;
-    r.players[o.pid] = { name: o.name, role: 'r', col: 0, online: true, joinedAt: o.now || 0 };
+    r.players[o.pid] = { name: o.name, role: o.adm === o.pid ? 's' : 'r', col: 0, online: true, joinedAt: o.now || 0 }; // admin: no car
+    if (validPh(o.ph)) r.players[o.pid].ph = o.ph;
     if (o.th) r.players[o.pid].th = o.th;
     return r;
   }
   function normalize(room) {
     if (!room) return room;
-    room.players = room.players || {};
-    Object.keys(room.players).forEach(function (id) { var p = room.players[id]; if (!p.role) p.role = 's'; if (p.col == null) p.col = 0; });
+    room.players = room.players || {}; room.ban = room.ban || {};
+    Object.keys(room.players).forEach(function (id) { var p = room.players[id]; if (!p || !p.name) { delete room.players[id]; return; } if (!p.role) p.role = 's'; if (p.col == null) p.col = 0; }); // no name = left-over 'online' flag
     var g = room.g;
     if (g) {
-      g.order = g.order || []; g.cars = g.cars || {}; g.ans = g.ans || {}; g.miss = g.miss || {}; g.pool = g.pool || []; g.prank = g.prank || []; g.qo = g.qo || []; g.qp = g.qp || []; g.pp = g.pp || [];
+      g.order = g.order || []; g.cars = g.cars || {}; g.ans = g.ans || {}; g.miss = g.miss || {}; g.pool = g.pool || []; g.prank = g.prank || []; g.qo = g.qo || []; g.qp = g.qp || []; g.pp = g.pp || []; g.qm = g.qm || {};
       g.order.forEach(function (id) {
         var c = g.cars[id] = g.cars[id] || {};
-        ['d', 'st', 'pit', 'fin', 'ok', 'tt', 'nit', 'brk', 'lane', 'q', 'pq', 'qa'].forEach(function (k) { c[k] = c[k] || 0; });
+        ['d', 'st', 'pit', 'fin', 'ok', 'tt', 'nit', 'brk', 'lane', 'q', 'pq', 'qa', 'mk'].forEach(function (k) { c[k] = c[k] || 0; });
         if (c.b == null) c.b = BAT_START;
         if (c.fr == null) c.fr = -1;
         g.miss[id] = g.miss[id] || [];
@@ -143,8 +152,21 @@
     if (c.q >= g.qo.length) return null;
     x = qOf(qs, g.qo[c.q], (g.qp || [])[c.q]); x.pit = false; x.key = qkey(c); return x;
   }
-  function isDone(c) { return !!(c.fin || (!c.pit && c.q >= ROUNDS)); }
-  function activeIds(room) { var g = room.g; return g.order.filter(function (id) { return !isDone(g.cars[id]); }); }
+  function isDone(c) { return !!(c.out || c.fin || (!c.pit && c.q >= ROUNDS)); }
+  function activeIds(room) { var g = room.g; return g.order.filter(function (id) { return id !== room.adm && !isDone(g.cars[id]); }); }
+  // the admin's queue: everyone who answered and waits for a decision, earliest press first
+  function queue(room) {
+    var g = room.g; if (!g || g.phase !== 'q') return [];
+    return activeIds(room).filter(function (id) { return answered(room, id); })
+      .sort(function (a, b) { return pressAt(g.ans[a]) - pressAt(g.ans[b]) || (a < b ? -1 : 1); });
+  }
+  // marks the NEXT ശരി on this checkpoint question would get (5, 3, 2, 1); 0 in the pit
+  function nextMarks(room, id) { var g = room.g, c = g.cars[id]; if (!c || c.pit) return 0; return marksFor(+(g.qm['q' + c.q] || 0)); }
+  // this game's marks: most marks first (then the race position)
+  function marksRank(room) {
+    var g = room.g, pos = ranking(room);
+    return pos.slice().sort(function (a, b) { var A = g.cars[a], B = g.cars[b]; return (A.out ? 1 : 0) - (B.out ? 1 : 0) || (B.mk || 0) - (A.mk || 0) || pos.indexOf(a) - pos.indexOf(b); });
+  }
   function answered(room, id) { var a = room.g.ans[id], c = room.g.cars[id]; return !!(a && c && a.k === qkey(c)); }
   function pressAt(an) { return (an && typeof an.at === 'number') ? an.at : (an ? (+an.t || 0) * 1000 : Infinity); }
   // admin view: active cars grouped by the question they are on now; in each group the press order (earliest first)
@@ -173,6 +195,7 @@
     var g = room.g;
     return g.order.slice().sort(function (a, b) {
       var A = g.cars[a], B = g.cars[b];
+      if (!!A.out !== !!B.out) return A.out ? 1 : -1;
       if (A.fin && B.fin) return A.fin - B.fin;
       if (A.fin || B.fin) return A.fin ? -1 : 1;
       return B.d - A.d || B.ok - A.ok || A.tt - B.tt || (a < b ? -1 : 1);
@@ -189,11 +212,23 @@
     var t = a.type, nowT = a.now || 0;
     if (t === 'join') {
       if (!a.pid) return err('?');
-      var p = P[a.pid];
-      if (p) { p.online = true; if (a.name) p.name = String(a.name).slice(0, 20); if (a.th) p.th = a.th; return { room: room }; }
+      var p = P[a.pid], ph = validPh(a.ph) ? a.ph : '';
+      if (room.ban[a.pid] || (ph && room.ban['n' + ph])) return err('അഡ്മിൻ നിങ്ങളെ ഈ റൂമിൽ നിന്ന് നീക്കിയിരിക്കുന്നു');
+      var dup = ph ? Object.keys(P).filter(function (id) { return id !== a.pid && P[id].ph === ph; })[0] : null;
+      if (dup) {
+        if (room.status !== 'lobby' || P[dup].online) return err('ഈ ഫോൺ നമ്പർ ഇതിനകം ഈ റൂമിൽ ഉണ്ട്');
+        delete P[dup]; // same person, new phone/app: the old (offline) lobby entry goes
+      }
+      if (p) {
+        p.online = true; if (a.name) p.name = String(a.name).slice(0, 20); if (a.th) p.th = a.th;
+        if (ph && room.status === 'lobby') p.ph = ph;
+        if (!room.solo && p.role === 'r' && !validPh(p.ph) && room.status === 'lobby') p.role = 's'; // racers need a phone number
+        return { room: room };
+      }
       if (Object.keys(P).length >= MAX_PLAYERS) return err('റൂം നിറഞ്ഞു');
-      var asRacer = room.status === 'lobby' && racerIds(room).length < MAX_RACERS && !a.spec;
+      var asRacer = room.status === 'lobby' && racerIds(room).length < MAX_RACERS && !a.spec && a.pid !== room.adm && (room.solo || !!ph);
       P[a.pid] = { name: String(a.name || 'കളിക്കാരൻ').slice(0, 20), role: asRacer ? 'r' : 's', col: asRacer ? freeColor(room) : 0, online: true, joinedAt: nowT };
+      if (ph) P[a.pid].ph = ph;
       if (a.th) P[a.pid].th = a.th;
       return { room: room };
     }
@@ -202,6 +237,9 @@
       if (!pp || room.status !== 'lobby') return err('ലോബിയിൽ മാത്രം മാറ്റാം');
       if (who !== a.by && !isAdmin(room, a.by)) return err('അഡ്മിന് മാത്രം');
       if (a.role === 'r') {
+        if (who === room.adm) return err('അഡ്മിന് കാർ ഇല്ല');
+        if (validPh(a.ph) && who === a.by) { var d2 = Object.keys(P).filter(function (id) { return id !== who && P[id].ph === a.ph; })[0]; if (d2) return err('ഈ ഫോൺ നമ്പർ ഇതിനകം ഈ റൂമിൽ ഉണ്ട്'); if (room.ban['n' + a.ph]) return err('അഡ്മിൻ ഈ നമ്പർ നീക്കിയിരിക്കുന്നു'); pp.ph = a.ph; }
+        if (!room.solo && !validPh(pp.ph)) return err('റേസറാകാൻ പേരും 10 അക്ക ഫോൺ നമ്പറും വേണം');
         if (pp.role === 'r') return { room: room };
         if (racerIds(room).length >= MAX_RACERS) return err('11 റേസർമാർ ആയി. കാണിയായി ഇരിക്കാം');
         pp.col = freeColor(room); pp.role = 'r';
@@ -231,13 +269,22 @@
       shuf(pool);
       var qp = qo.map(perm), pp2 = pool.map(perm);
       var cars = {};
-      ids.forEach(function (id, k) { cars[id] = { d: 0, b: BAT_START, st: 0, pit: 0, fin: 0, fr: -1, ok: 0, tt: 0, nit: 0, brk: 0, lane: k }; });
+      ids.forEach(function (id, k) { cars[id] = { d: 0, b: BAT_START, st: 0, pit: 0, fin: 0, fr: -1, ok: 0, tt: 0, nit: 0, brk: 0, lane: k, mk: 0 }; if (validPh(P[id].ph)) cars[id].ph = P[id].ph; });
       room.status = 'racing';
       ids.forEach(function (id) { cars[id].q = 0; cars[id].pq = 0; cars[id].qa = nowT + COUNT_MS; });
-      room.g = { set: room.set, order: ids, cars: cars, phase: 'count', startAt: nowT + COUNT_MS, ans: {}, miss: {}, pool: pool, pp: pp2, qo: qo, qp: qp, pptr: 0, finN: 0, seq: 0 };
+      room.g = { set: room.set, order: ids, cars: cars, phase: 'count', startAt: nowT + COUNT_MS, ans: {}, miss: {}, pool: pool, pp: pp2, qo: qo, qp: qp, pptr: 0, finN: 0, seq: 0, qm: {} };
+      return { room: room };
+    }
+    if (t === 'kick') { // admin removes a player (unknown number): lobby -> out of the room; race -> car out, others go on
+      if (!isAdmin(room, a.by)) return err('അഡ്മിന് മാത്രം');
+      var kp = P[a.pid]; if (!kp || a.pid === room.adm) return err('?');
+      room.ban[a.pid] = 1; if (kp.ph) room.ban['n' + kp.ph] = 1;
+      if (g && g.cars[a.pid] && room.status === 'racing') { g.cars[a.pid].out = 1; delete g.ans[a.pid]; kp.role = 's'; kp.out = 1; g.seq++; finishIfDone(room); }
+      else delete P[a.pid];
       return { room: room };
     }
     if (!g) return err('റേസ് ഇല്ല');
+    g.qm = g.qm || {};
     if (t === 'go') { // countdown over: every car gets its first question (phase 'q' for the whole race: chat stays locked)
       if (g.phase !== 'count' || nowT < g.startAt - 50) return err('wait');
       g.phase = 'q'; g.order.forEach(function (id) { g.cars[id].qa = g.startAt; }); g.seq++; return { room: room };
@@ -258,7 +305,9 @@
       var v = +a.v; if (v !== MK_OK && v !== MK_BAD) return err('?');
       if (!answered(room, id)) return err('ഉത്തരം നൽകിയിട്ടില്ല');
       if (a.k != null && a.k !== qkey(c)) return err('ഈ ചോദ്യം മാറി');
+      if (queue(room)[0] !== id) return err('ക്രമം: ആദ്യം ഉത്തരം നൽകിയ ആൾക്ക് ആദ്യം തീരുമാനം');
       var an = g.ans[id], x = questionFor(room, id, qs), q = x.q || { q: '', o: [] };
+      c.dk = String(a.nonce || ('d' + nowT + '-' + g.seq)); // decision id (Firebase rules: marks change only with a new admin decision)
       var lr = { k: '', d: 0, c: +an.i, s: x.s, i: x.i, pm: x.pm || '', q: c.q, at: nowT };
       g.prank = ranking(room);
       if (c.pit) {
@@ -274,6 +323,7 @@
           if (c.b >= NITRO_MIN) { steps += NITRO_BONUS; c.b -= NITRO_COST; c.nit++; lr.n = 1; }
           else lr.nn = 1; // nitro earned, battery too low
         }
+        var qk = 'q' + c.q, slot = +(g.qm[qk] || 0); lr.mk = marksFor(slot); lr.slot = slot + 1; g.qm[qk] = slot + 1; c.mk = (c.mk || 0) + lr.mk;
         c.d += steps; c.q++; lr.d = steps; lr.k = 'ok';
         if (c.d >= FINISH) { g.finN++; c.fin = g.finN; c.fr = c.q - 1; lr.fin = c.fin; }
       } else {
@@ -288,7 +338,9 @@
     }
     if (t === 'reset') {
       if (!isAdmin(room, a.by)) return err('അഡ്മിന് മാത്രം');
-      room.status = 'lobby'; room.g = null; return { room: room };
+      room.status = 'lobby'; room.g = null;
+      Object.keys(P).forEach(function (id) { if (P[id].out) delete P[id]; });
+      return { room: room };
     }
     return err('?');
   }
@@ -296,7 +348,7 @@
   var api = {
     LAPS: LAPS, CPS: CPS, ROUNDS: ROUNDS, LAP_STEPS: LAP_STEPS, FINISH: FINISH, MAX_RACERS: MAX_RACERS, MIN_RACERS: MIN_RACERS, SET_SIZE: SET_SIZE, ROOM_V: ROOM_V, FIRST_CUSTOM: FIRST_CUSTOM,
     REVEAL_MS: REVEAL_MS, COUNT_MS: COUNT_MS, READ_MS: READ_MS, NITRO_EVERY: NITRO_EVERY, NITRO_BONUS: NITRO_BONUS, BAT_LOW: BAT_LOW, BAT_PIT: BAT_PIT, STEP: STEP,
-    MK_OK: MK_OK, MK_BAD: MK_BAD,
+    MK_OK: MK_OK, MK_BAD: MK_BAD, MARKS: MARKS, MARK_REST: MARK_REST, validPh: validPh, cleanPh: cleanPh, marksFor: marksFor, queue: queue, nextMarks: nextMarks, marksRank: marksRank,
     COLORS: COLORS, COLOR_ML: COLOR_ML, SET_TYPES: SET_TYPES,
     setType: setType, isMcq: isMcq, listSets: listSets, setPlayable: setPlayable, setNumber: setNumber, optName: optName,
     customSets: customSets, mergeSets: mergeSets, nextCustomSet: nextCustomSet,

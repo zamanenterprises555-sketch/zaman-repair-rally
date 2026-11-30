@@ -193,3 +193,25 @@ a.btn{text-decoration:none}
 .grh{font-weight:800;color:var(--gold);font-size:.9rem;margin-bottom:4px}
 .card.lastres{padding:10px 12px}
 .card.lastres .speedo svg{width:110px}
+/* v3.2 */
+.nextp{border:2px solid var(--gold,#f5b301);border-radius:14px;padding:12px;margin:8px 0;background:rgba(245,179,1,.06)}
+.nextp.none{border-style:dashed;color:#93a3c4;font-size:.85rem;background:none}
+.npwho{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:1.05rem}
+.npwho .ph{font-size:.8rem;color:#c9d4ea;background:#1b2742;border-radius:8px;padding:2px 8px}
+.dot.big{width:14px;height:14px}
+.npq{font-size:.8rem;color:#f5b301;margin:6px 0}
+.npm{margin:6px 0 2px}
+.nextp .abtn{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+.nextp .abtn .btn{margin:0}
+small.ph,.ph{color:#9fb0cf;font-size:.72rem;white-space:nowrap}
+.prow .pn small.ph{display:block}
+.prow .kick,.mtbl .kick{width:auto;margin:0 0 0 auto;flex:none;padding:4px 10px;font-size:.72rem}
+.mtbl td,.mtbl th{padding:5px 4px;font-size:.78rem}
+.mtbl tr.out{opacity:.5}
+.mini.mk{color:#f5b301}
+.admnote p{margin:0 0 6px}
+.sheetin.edsheet{max-height:88vh;overflow:auto}
+.sheeth{justify-content:space-between;align-items:center}
+.sheeth .btn{width:auto;flex:none;margin:0}
+.card.ok{border-color:#19b46b}
+.stbl td,.stbl th{padding:6px 4px}

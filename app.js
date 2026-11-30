@@ -1,4 +1,4 @@
-/* Zaman Repair Rally v3 - UI, rooms (Firebase RTDB: rallyRooms/, rallyChat/), Solo, calm race bar + sounds,
+/* Zaman Repair Rally v3.2 - UI, rooms (Firebase RTDB: rallyRooms/, rallyChat/), Solo, calm race bar + sounds,
  * game admin (PIN lock: rallyAdmin/ + rallyProof/), custom questions + images (rallyQ/, rallyImg/).
  * Race rules are in engine.js, questions in questions.js (same file as the cricket quiz) + custom sets 3, 4, ... */
 (function () {
@@ -14,7 +14,7 @@ var firebaseConfig = {
 };
 var ACADEMY = 'https://zamanenterprises555-sketch.github.io/zaman-smartphone-repair-academy/';
 var ROOMS = 'rallyRooms/', CHAT = 'rallyChat/';
-var APP_V = '3.1.0';
+var APP_V = '3.2.0';
 var E = window.Engine, BASE_QS = (typeof questionSets !== 'undefined') ? questionSets : {}, QS = BASE_QS;
 var db = null;
 try { if (window.firebase) { firebase.initializeApp(firebaseConfig); db = firebase.database(); var emu = null; try { emu = JSON.parse(localStorage.getItem('zrr_emu') || 'null'); } catch (e) {} if (emu && emu.h) db.useEmulator(emu.h, emu.p); } } catch (e) { db = null; } // zrr_emu: local rules testing only
@@ -67,6 +67,7 @@ function dispatch(a, silent) {
     S.room = r.room; LS.set('zrr_solo', S.room); render(); return Promise.resolve(true);
   }
   if (!S.ref) return Promise.resolve(false);
+  if (a.type === 'mark') return markRemote(a, silent);
   var err = null; S.tx = (S.tx || 0) + 1;
   return S.ref.transaction(function (cur) {
     if (cur === null) return cur;
@@ -77,9 +78,35 @@ function dispatch(a, silent) {
     .catch(function (e) { S.tx--; console.warn('tx', e && e.message); if (!silent) toast('ഇന്റർനെറ്റ് പ്രശ്നം. വീണ്ടും ശ്രമിക്കുക'); return false; });
 }
 
+// An admin decision changes a car's marks, and the Firebase rules allow that only together with the admin
+// PIN proof (rallyProof/m{CODE}) and a waiting answer. So a decision is one multi-path update (not a transaction):
+// the changed parts of the room + the proof. If another admin phone decided first, the rules refuse this one.
+function markRemote(a, silent) {
+  var r0 = S.room; if (!r0 || !r0.g) return Promise.resolve(false);
+  a.nonce = randTok().slice(0, 12);
+  var res = E.reduce(r0, a, QS); if (res.error) { if (!silent) toast(res.error); return Promise.resolve(false); }
+  var r1 = JSON.parse(JSON.stringify(res.room)), g0 = r0.g, g1 = r1.g, base = ROOMS + r0.code + '/', u = {}, seen = {};
+  var same = function (x, y) { return JSON.stringify(x === undefined ? null : x) === JSON.stringify(y === undefined ? null : y); };
+  if (r1.status !== r0.status) u[base + 'status'] = r1.status;
+  Object.keys(g1).concat(Object.keys(g0)).forEach(function (k) {
+    if (seen[k]) return; seen[k] = 1;
+    if (k === 'cars' || k === 'ans' || k === 'miss' || k === 'qm') {
+      var A = g0[k] || {}, B = g1[k] || {}, sk = {};
+      Object.keys(A).concat(Object.keys(B)).forEach(function (c) { if (sk[c]) return; sk[c] = 1; if (!same(A[c], B[c])) u[base + 'g/' + k + '/' + c] = B[c] === undefined ? null : B[c]; });
+    } else if (!same(g0[k], g1[k])) u[base + 'g/' + k] = g1[k] === undefined ? null : g1[k];
+  });
+  u['rallyProof/m' + r0.code] = proof();
+  return db.ref().update(u).then(function () { return true; }).catch(function (e) {
+    if (!silent) toast(/permission/i.test(e && e.message) ? 'ഈ ആൾക്ക് ഇതിനകം തീരുമാനം കിട്ടി (അല്ലെങ്കിൽ PIN മാറി)' : 'ഇന്റർനെറ്റ് പ്രശ്നം. വീണ്ടും ശ്രമിക്കുക');
+    S.admKey = ''; render(); return false;
+  });
+}
+
 // ------------------------------------------------------------ rooms
 function genCode() { var c = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', s = ''; for (var i = 0; i < 6; i++) s += c[Math.floor(Math.random() * c.length)]; return s; }
 function myName() { var el = $('#nameIn'); var n = (el ? el.value : LS.get('zrr_name', '')).trim().slice(0, 20); if (n) LS.set('zrr_name', n); return n; }
+function myPhone() { var el = $('#phoneIn'); var p = E.cleanPh(el ? el.value : LS.get('zrr_phone', '')); if (E.validPh(p)) LS.set('zrr_phone', p); return p; }
+function phTxt(ph) { return ph ? String(ph).replace(/^(\d{5})(\d{5})$/, '$1 $2') : ''; }
 function randTok() { var a = new Uint8Array(16); crypto.getRandomValues(a); return Array.prototype.map.call(a, function (b) { return ('0' + b.toString(16)).slice(-2); }).join(''); }
 function sha(t) { return crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)).then(function (b) { return Array.prototype.map.call(new Uint8Array(b), function (x) { return ('0' + x.toString(16)).slice(-2); }).join(''); }); }
 function baseUrl() { return location.origin + location.pathname; }
@@ -119,7 +146,8 @@ function admChangePin() {
   var p1 = ($('#pinCh1') || {}).value || '', p2 = ($('#pinCh2') || {}).value || '';
   if (p1.length < 6) return toast('PIN കുറഞ്ഞത് 6 അക്കം / അക്ഷരം'); if (p1 !== p2) return toast('രണ്ട് PIN-ഉം ഒന്നല്ല');
   pinHash(p1).then(function (h) {
-    return db.ref().update({ 'rallyAdmin/h': h, 'rallyProof/pin': proof() }).then(function () { LS.set('zrr_adm', h); toast('PIN മാറ്റി. മറ്റ് ഫോണുകളിൽ പുതിയ PIN നൽകണം', true); render(); });
+    var old = admHash();
+    return db.ref('rallyStand/' + old).once('value').then(function (s) { var u = { 'rallyAdmin/h': h, 'rallyProof/pin': proof() }; if (s.exists() && h !== old) { u['rallyStand/' + h] = s.val(); u['rallyStand/' + old] = null; } return db.ref().update(u); }).then(function () { LS.set('zrr_adm', h); toast('PIN മാറ്റി. മറ്റ് ഫോണുകളിൽ പുതിയ PIN നൽകണം', true); render(); });
   }).catch(admFail);
 }
 function admLock() { LS.del('zrr_adm'); toast('ഈ ഫോണിൽ അഡ്മിൻ പൂട്ടി', true); render(); }
@@ -127,6 +155,7 @@ function admLock() { LS.del('zrr_adm'); toast('ഈ ഫോണിൽ അഡ്മ�
 function claimRoom() {
   var r = S.room; if (!r || S.solo || !S.ref || !isAdmPhone() || r.adm === S.me || S.claiming) return;
   S.claiming = true; var u = {}; u[ROOMS + r.code + '/adm'] = S.me; u['rallyProof/r' + r.code] = proof();
+  if (r.status === 'lobby' && r.players[S.me]) u[ROOMS + r.code + '/players/' + S.me + '/role'] = 's'; // admin = controller only, no car
   db.ref().update(u).then(function () { S.claiming = false; toast('🛡️ നിങ്ങൾ ഈ റൂമിന്റെ അഡ്മിൻ', true); }).catch(function (e) { S.claimFailed = true; admFail(e); });
 }
 
@@ -181,13 +210,14 @@ function compressImg(file) {
 function createRoom() {
   if (!db) return toast('ഇന്റർനെറ്റ് ഇല്ല. സോളോ കളിക്കാം');
   var name = myName(); if (!name) return toast('ആദ്യം നിങ്ങളുടെ പേര് നൽകുക');
+  var ph = myPhone(); if (!isAdmPhone() && !E.validPh(ph)) return toast('10 അക്ക മൊബൈൽ നമ്പർ നൽകുക (6, 7, 8, 9 ൽ തുടങ്ങണം)');
   var code = genCode(), pid = deviceId(), tok = randTok();
   var ref = db.ref(ROOMS + code);
   Promise.all([ref.once('value'), sha(tok)]).then(function (res) {
     if (res[0].exists()) return createRoom();
-    var adm = isAdmPhone(), room = E.newRoom({ code: code, pid: pid, name: name, now: serverNow(), th: res[1], set: S.homeSet || firstPlayable(), adm: adm ? pid : null });
+    var adm = isAdmPhone(), room = E.newRoom({ code: code, pid: pid, name: name, now: serverNow(), th: res[1], set: S.homeSet || firstPlayable(), adm: adm ? pid : null, ph: adm ? '' : ph });
     var u = {}; u[ROOMS + code] = room; if (adm) u['rallyProof/r' + code] = proof();
-    return db.ref().update(u).then(function () { connect(code, pid, name, tok); });
+    return db.ref().update(u).then(function () { connect(code, pid, name, tok, false, adm ? '' : ph); });
   }).catch(function (e) { console.warn(e); toast(/permission/i.test(e && e.message) ? 'മൾട്ടിപ്ലെയർ ഇപ്പോൾ തയ്യാറായിട്ടില്ല (Firebase നിയമം ഇടണം). സോളോ കളിക്കാം' : 'റൂം ഉണ്ടാക്കാൻ പറ്റിയില്ല'); });
 }
 function joinRoom(codeIn, spec) {
@@ -195,26 +225,28 @@ function joinRoom(codeIn, spec) {
   var code = String(codeIn || ($('#codeIn') ? $('#codeIn').value : '')).trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
   var name = myName();
   if (!name) return toast('ആദ്യം നിങ്ങളുടെ പേര് നൽകുക');
+  var ph = myPhone(); if (!spec && !isAdmPhone() && !E.validPh(ph)) return toast('റേസറായി ചേരാൻ 10 അക്ക മൊബൈൽ നമ്പർ വേണം (6, 7, 8, 9 ൽ തുടങ്ങണം)');
   if (code.length !== 6) return toast('ശരിയായ 6 അക്ഷര റൂം കോഡ് നൽകുക');
   var pid = deviceId();
   db.ref(ROOMS + code).once('value').then(function (s) {
     if (!s.exists()) return toast('ഈ കോഡിൽ റൂം ഇല്ല');
     var ses = LS.get('zrr_session');
     var tok = (ses && ses.code === code && ses.pid === pid && ses.tok) ? ses.tok : randTok();
-    connect(code, pid, name, tok, spec);
+    connect(code, pid, name, tok, spec, spec ? '' : ph);
   }).catch(function (e) { toast(/permission/i.test(e && e.message) ? 'മൾട്ടിപ്ലെയർ ഇപ്പോൾ തയ്യാറായിട്ടില്ല' : 'ജോയിൻ ചെയ്യാൻ പറ്റിയില്ല'); });
 }
 function useRejoinLink(code, pid, k) {
   return Promise.all([db.ref(ROOMS + code).once('value'), sha(k)]).then(function (res) {
     var v = res[0].val(), p = v && v.players && v.players[pid];
     if (!p || !p.th || p.th !== res[1]) { toast('ഈ ലിങ്ക് ശരിയല്ല / റൂം ഇല്ല'); render(); return; }
-    LS.set('zrr_pid', pid); connect(code, pid, p.name, k);
+    LS.set('zrr_pid', pid); connect(code, pid, p.name, k, false, p.ph || '');
   }).catch(function () { toast('ലിങ്ക് തുറക്കാൻ പറ്റിയില്ല'); render(); });
 }
-function connect(code, pid, name, tok, spec) {
+function connect(code, pid, name, tok, spec, ph) {
+  ph = E.validPh(ph) ? ph : '';
   disconnect();
   S.solo = false; S.claimFailed = false; S.claiming = false; S.code = code; S.me = pid; S.lastLr = null; S.spokenSeq = null; S.popSeq = null; S.panelKey = ''; S.tryAt = {};
-  LS.set('zrr_session', { code: code, pid: pid, name: name, left: false, tok: tok });
+  LS.set('zrr_session', { code: code, pid: pid, name: name, left: false, tok: tok, ph: ph });
   S.ref = db.ref(ROOMS + code);
   var onl = S.ref.child('players/' + pid + '/online'), ref = S.ref, joined = false, th = null, first = false;
   sha(tok).then(function (h) { th = h; tryJoin(); });
@@ -222,9 +254,9 @@ function connect(code, pid, name, tok, spec) {
   function tryJoin() {
     if (joined || !first || !th || ref !== S.ref) return;
     joined = true;
-    dispatch({ type: 'join', pid: pid, name: name, th: th, spec: !!spec });
+    dispatch({ type: 'join', pid: pid, name: name, th: th, spec: !!spec, ph: ph });
     db.ref('.info/connected').on('value', function (s) {
-      if (s.val() === true && ref === S.ref) { onl.onDisconnect().set(false); dispatch({ type: 'join', pid: pid, name: name, th: th, spec: !!spec }, true); }
+      if (s.val() === true && ref === S.ref) { onl.onDisconnect().set(false); dispatch({ type: 'join', pid: pid, name: name, th: th, spec: !!spec, ph: ph }, true); }
     });
   }
   ref.on('value', function (snap) {
@@ -236,14 +268,15 @@ function connect(code, pid, name, tok, spec) {
       return;
     }
     if (!first) { first = true; tryJoin(); }
+    if (v.ban && v.ban[pid]) { toast('അഡ്മിൻ നിങ്ങളെ ഈ റൂമിൽ നിന്ന് നീക്കി'); LS.del('zrr_session'); disconnect(true); S.room = null; render(); return; }
     if (!v.players || !v.players[pid] || !v.players[pid].name) return;
     S.room = E.normalize(v); render();
     if (isAdmPhone() && S.room.adm !== pid && !S.claimFailed && v.players[pid].online) claimRoom();
   }, function (e) { toast('റൂം തുറക്കാൻ പറ്റിയില്ല'); console.warn(e); });
   chatStart(code);
 }
-function disconnect() {
-  if (S.ref) { S.ref.off(); try { S.ref.child('players/' + S.me + '/online').onDisconnect().cancel(); S.ref.child('players/' + S.me + '/online').set(false); } catch (e) {} }
+function disconnect(gone) {
+  if (S.ref) { S.ref.off(); try { S.ref.child('players/' + S.me + '/online').onDisconnect().cancel(); if (!gone && S.room && S.room.players[S.me]) S.ref.child('players/' + S.me + '/online').set(false); } catch (e) {} }
   if (db) { db.ref('.info/connected').off(); db.ref('.info/serverTimeOffset').off(); }
   chatStop(); S.ref = null;
 }
@@ -444,7 +477,8 @@ function render() {
   document.body.classList.toggle('inroom', !!S.room);
   renderTop();
   var r = S.room;
-  if (!r) { if (S.view === 'editor') { show('editor'); renderEditor(); } else { show('home'); renderHome(); } renderChat(); return; }
+  if (!r) { if (S.view === 'stand') { show('editor'); renderStanding(); } else if (S.view === 'editor') { show('editor'); renderEditor(); } else { show('home'); renderHome(); } renderChat(); return; }
+  if ($('#editor').innerHTML) $('#editor').innerHTML = '';
   if (r.status === 'lobby') { show('lobby'); renderLobby(); }
   else if (r.status === 'racing') { show('game'); renderGame(); }
   else { show('result'); renderResult(); }
@@ -472,14 +506,17 @@ function setPicker(selected, canPick, act) {
 function rulesHtml() {
   return '<details class="card rules"><summary><b>🏁 കളിക്കുന്ന വിധം</b></summary>' +
     '<ul><li>റേസ് = 3 ലാപ്പ്, ആകെ 30 ചോദ്യം. ഓരോ റേസിലും ചോദ്യങ്ങളും ഓപ്ഷനുകളും പുതിയ ക്രമത്തിൽ. <b>സമയപരിധി ഇല്ല.</b></li>' +
+    '<li>റൂമിൽ റേസറായി കളിക്കാൻ <b>പേരും 10 അക്ക മൊബൈൽ നമ്പറും</b> വേണം (OTP ഇല്ല). ഇതേ നമ്പർ = ഇതേ ആൾ, ഫോൺ മാറിയാലും.</li>' +
+    '<li>🛡️ അഡ്മിൻ (അൻവർ) <b>കളിക്കില്ല, അഡ്മിന് കാർ ഇല്ല</b>. അഡ്മിൻ റൂം തുറക്കും, റേസ് തുടങ്ങും, ഉത്തരങ്ങൾക്ക് തീരുമാനം കൊടുക്കും. ട്രാക്കും സ്ഥാനങ്ങളും മാർക്കും അഡ്മിന് എപ്പോഴും കാണാം.</li>' +
     '<li>ഉത്തരം അമർത്തിയാൽ കാർ തനിയെ നീങ്ങില്ല. «അനുവാദം കാത്തിരിക്കുന്നു» എന്ന് കാണും. നിങ്ങൾ അതേ ചോദ്യത്തിൽ തന്നെ നിൽക്കും.</li>' +
-    '<li>🛡️ അഡ്മിൻ (അൻവർ) ആപ്പിന് പുറത്ത് ടെസ്റ്റ് നോക്കി ഓരോരുത്തർക്കും തീരുമാനം കൊടുക്കും. «ശരി, മുന്നോട്ട്» കിട്ടിയാൽ ആ ആളുടെ കാർ മാത്രം +5 ചുവട് മുന്നോട്ട് പോകും, അയാൾക്ക് ഉടൻ അടുത്ത ചോദ്യം. മറ്റാരെയും കാത്തിരിക്കേണ്ട.</li>' +
-    '<li>അനുവാദം കിട്ടാത്തവർ അവരുടെ ഇപ്പോഴത്തെ ചോദ്യത്തിൽ തന്നെ, ട്രാക്കിൽ പിന്നിൽ. അതുകൊണ്ട് ഓരോരുത്തരും വേറെ വേറെ ചോദ്യ നമ്പറിൽ ആകാം. കൂടുതൽ തവണ അനുവാദം കിട്ടിയവർ മുന്നിൽ.</li>' +
+    '<li>അഡ്മിൻ <b>ഉത്തരം അമർത്തിയ ക്രമത്തിൽ ഒരാൾക്ക് ഒരു സമയം</b> തീരുമാനം കൊടുക്കും. ആദ്യം അമർത്തിയ ആൾക്ക് ആദ്യം. അതുകൊണ്ട് പിന്നീട് അമർത്തിയ ആൾ മുന്നിൽ കയറില്ല.</li>' +
+    '<li>«ശരി, മുന്നോട്ട്» കിട്ടിയാൽ ആ ആളുടെ കാർ മാത്രം +5 ചുവട്, അയാൾക്ക് ഉടൻ അടുത്ത ചോദ്യം. മറ്റുള്ളവർ അവരുടെ ചോദ്യത്തിൽ തന്നെ. ഓരോരുത്തരും വേറെ വേറെ ചോദ്യ നമ്പറിൽ ആകാം.</li>' +
+    '<li>⭐ <b>മാർക്ക്</b>: ഓരോ ചോദ്യത്തിലും ശരി കിട്ടിയ ക്രമത്തിൽ 1-ആം ആൾക്ക് 5, 2-ആം ആൾക്ക് 3, 3-ആം ആൾക്ക് 2, ബാക്കി ശരി കിട്ടിയവർക്ക് 1. തെറ്റിന് 0 (ആ ക്രമത്തിൽ എണ്ണില്ല). റിപ്പയർ ചോദ്യത്തിന് മാർക്ക് ഇല്ല. കളി കഴിഞ്ഞാൽ മാർക്ക് ആ ഫോൺ നമ്പറിന്റെ ആകെ സ്റ്റാൻഡിംഗിൽ ചേരും.</li>' +
     '<li>«തെറ്റ്, പിറ്റ് സ്റ്റോപ്പ്» കിട്ടിയാൽ 💥 ബ്രേക്ക്ഡൗൺ. കാർ 🔧 പിറ്റിൽ, ഒരു റിപ്പയർ ചോദ്യം വരും. അതിന് അഡ്മിൻ ശരി തന്നാൽ കാർ തിരികെ ട്രാക്കിൽ (ആ തവണ നീങ്ങില്ല), പിന്നെ അടുത്ത ചോദ്യം. റിപ്പയറിന് തെറ്റ് കിട്ടിയാൽ വേറൊരു റിപ്പയർ ചോദ്യം.</li>' +
     '<li>🔥 തുടർച്ചയായി 3 ശരി = നൈട്രോ ബൂസ്റ്റ് (+3 ചുവട്, ബാറ്ററിയിൽ നിന്ന് 12%).</li>' +
     '<li>🔋 ബാറ്ററി: ഓരോ ഓട്ടത്തിനും 4% പോകും, ശരിക്ക് +6%, ബാറ്ററി/ചാർജിങ്/പവർ ചോദ്യം ശരിയായാൽ +14% കൂടി. തെറ്റിന് −15%. 20%-ൽ താഴെയായാൽ ഒരു ചുവട് കുറയും. പിറ്റിൽ 60% വരെ ചാർജ് ആകും.</li>' +
-    '<li>ആദ്യം 150 ചുവട് (3 ലാപ്പ്) എത്തുന്നവർ ജയിക്കും. എല്ലാവരും ഫിനിഷ് ചെയ്യുകയോ 30 ചോദ്യം കഴിയുകയോ ചെയ്താൽ റേസ് തീരും; കൂടുതൽ ദൂരം പോയവർ മുന്നിൽ.</li>' +
-    '<li>ഒരു റൂമിൽ 2 മുതൽ 11 വരെ റേസർമാർ. അഡ്മിൻ റൂമിൽ ഉണ്ടെങ്കിലേ റേസ് തുടങ്ങൂ. സോളോയിൽ നിങ്ങൾ തന്നെ അഡ്മിൻ, കമ്പ്യൂട്ടർ കാറുകൾക്കും നിങ്ങൾ തീരുമാനം കൊടുക്കണം.</li>' +
+    '<li>ആദ്യം 150 ചുവട് (3 ലാപ്പ്) എത്തുന്നവർ റേസ് ജയിക്കും. എല്ലാവരും ഫിനിഷ് ചെയ്യുകയോ 30 ചോദ്യം കഴിയുകയോ ചെയ്താൽ റേസ് തീരും. ഫലത്തിൽ ദൂരവും മാർക്കും കാണാം.</li>' +
+    '<li>ഒരു റൂമിൽ 2 മുതൽ 11 വരെ റേസർമാർ (അഡ്മിനെ എണ്ണില്ല). അറിയാത്ത നമ്പർ ഉള്ള ആളെ അഡ്മിന് നീക്കാം. സോളോയിൽ നിങ്ങൾക്ക് കാർ ഉണ്ട്, നിങ്ങൾ തന്നെ അഡ്മിൻ: കമ്പ്യൂട്ടർ കാറുകൾക്കും നിങ്ങൾ തീരുമാനം കൊടുക്കണം. സോളോയിൽ നമ്പർ വേണ്ട.</li>' +
     '<li>റേസ് നടക്കുമ്പോൾ ചാറ്റ് പൂട്ടിയിരിക്കും.</li></ul></details>';
 }
 function academyBtn() { return '<a class="btn gold academy" href="' + ACADEMY + '" target="_blank" rel="noopener">🎓 Zaman Smartphone Repair Academy-യിൽ ചേരൂ</a>'; }
@@ -496,13 +533,15 @@ function renderHome() {
   var pre = (new URLSearchParams(location.search)).get('room') || '';
   if (!S.homeSet) S.homeSet = LS.get('zrr_set', null);
   if (!S.homeSet || !E.setPlayable(QS, S.homeSet)) S.homeSet = firstPlayable();
-  var keepName = $('#nameIn') ? $('#nameIn').value : null, keepBots = $('#soloBots') ? $('#soloBots').value : null;
+  var keepName = $('#nameIn') ? $('#nameIn').value : null, keepBots = $('#soloBots') ? $('#soloBots').value : null, keepPh = $('#phoneIn') ? $('#phoneIn').value : null, phone = LS.get('zrr_phone', '');
   var nb = LS.get('zrr_bots', 3);
   var h = '<div class="hero"><div class="heroCar">' + carSvg('#e53935', 120) + '</div><h1>ZAMAN <span>REPAIR RALLY</span></h1><p>സ്മാർട്ട്ഫോൺ ടെക്നോളജി ക്വിസ് കാർ റേസ് 🏁</p></div>';
-  h += '<div class="card addq"><h3>📝 ചോദ്യം ചേർക്കുക</h3><p class="mut">പുതിയ ഓപ്ഷൻ ചോദ്യങ്ങളും ചിത്രങ്ങളും ചേർക്കാം. ' + (isAdmPhone() ? '🛡️ ഈ ഫോണിൽ അഡ്മിൻ തുറന്നിട്ടുണ്ട്.' : 'അഡ്മിൻ PIN വേണം.') + '</p>' + customProgress(true) + '<button class="btn gold" data-act="editor">📝 ചോദ്യം ചേർക്കുക / അഡ്മിൻ</button></div>';
+  h += '<div class="card addq"><h3>📝 ചോദ്യം ചേർക്കുക</h3><p class="mut">പുതിയ ഓപ്ഷൻ ചോദ്യങ്ങളും ചിത്രങ്ങളും ചേർക്കാം. ' + (isAdmPhone() ? '🛡️ ഈ ഫോണിൽ അഡ്മിൻ തുറന്നിട്ടുണ്ട്.' : 'അഡ്മിൻ PIN വേണം.') + '</p>' + customProgress(true) + '<button class="btn gold" data-act="editor">📝 ചോദ്യം ചേർക്കുക / അഡ്മിൻ</button>' + (isAdmPhone() ? '<button class="btn sec" data-act="stand">🏆 സ്റ്റാൻഡിംഗ് (എല്ലാ കളികളിലെയും മാർക്ക്)</button>' : '') + '</div>';
   if (ses && ses.code && db) h += '<div class="card rejoin"><b>🔁 നിങ്ങളുടെ റൂം: ' + esc(ses.code) + '</b><button class="btn" data-act="rejoin">തിരികെ റേസിലേക്ക്</button><button class="btn sec sm" data-act="forget" style="margin-top:8px">മറക്കുക</button></div>';
   if (solo && solo.status === 'racing') h += '<div class="card rejoin"><b>🔁 സോളോ റേസ് പാതിയിലാണ്</b><button class="btn" data-act="resumeSolo">സോളോ തുടരുക</button></div>';
-  h += '<div class="card"><label class="lbl">നിങ്ങളുടെ പേര്</label><input id="nameIn" maxlength="20" placeholder="ഉദാ: അൻവർ" value="' + esc(name) + '">' +
+  h += '<div class="card joinf"><label class="lbl">നിങ്ങളുടെ പേര്</label><input id="nameIn" maxlength="20" placeholder="ഉദാ: അൻവർ" value="' + esc(name) + '">' +
+    '<label class="lbl">മൊബൈൽ നമ്പർ (10 അക്കം)</label><input id="phoneIn" type="tel" inputmode="numeric" maxlength="14" autocomplete="tel-national" placeholder="ഉദാ: 98xxxxxxxx" value="' + esc(phone) + '">' +
+    '<p class="small">റൂമിൽ റേസറായി കളിക്കാൻ പേരും നമ്പറും വേണം. ഇതേ നമ്പർ = ഇതേ ആൾ, ഫോൺ മാറിയാലും എല്ലാ കളികളിലെയും മാർക്ക് ഈ നമ്പറിൽ ചേരും. OTP ഇല്ല. നമ്പർ അഡ്മിന് മാത്രം കാണാം.' + (isAdmPhone() ? ' 🛡️ അഡ്മിന് നമ്പർ വേണ്ട (അഡ്മിന് കാർ ഇല്ല).' : '') + '</p>' +
     '<button class="btn" data-act="create">🏁 പുതിയ റേസ് റൂം ഉണ്ടാക്കുക</button>' +
     '<div class="or">അല്ലെങ്കിൽ</div><label class="lbl">റൂം കോഡ്</label><div class="row"><input id="codeIn" maxlength="6" placeholder="ABC123" value="' + esc(pre) + '" style="text-transform:uppercase"><button class="btn blue" data-act="join" style="margin:0;flex:none;width:auto">ജോയിൻ</button></div>' +
     '<button class="btn sec sm" data-act="joinSpec" style="margin-top:8px">👀 കാണിയായി മാത്രം ജോയിൻ</button></div>';
@@ -517,6 +556,7 @@ function renderHome() {
   $('#home').innerHTML = h;
   if (keepName !== null && $('#nameIn')) $('#nameIn').value = keepName;
   if (keepBots !== null && $('#soloBots')) $('#soloBots').value = keepBots;
+  if (keepPh !== null && $('#phoneIn')) $('#phoneIn').value = keepPh;
 }
 function renderLobby() {
   var r = S.room, me = r.players[S.me] || {}, admin = E.isAdmin(r, S.me), racers = E.racerIds(r);
@@ -527,12 +567,14 @@ function renderLobby() {
     '<button class="btn sec sm" data-act="myLink" style="margin-top:8px">🔑 എന്റെ റീജോയിൻ ലിങ്ക്</button></div>';
   h += '<div class="card"><h3>🏎️ റേസർമാർ (' + racers.length + '/' + E.MAX_RACERS + ')</h3>' + racers.map(function (id) {
     var p = r.players[id];
-    return '<div class="prow">' + carSvg(col(p.col), 38) + '<span class="pn">' + esc(p.name) + (id === S.me ? ' (ഞാൻ)' : '') + '</span>' + (id === r.adm ? '<span class="tag gold">🛡️ അഡ്മിൻ</span>' : '') + (p.online ? '' : '<span class="tag">ഓഫ്‌ലൈൻ</span>') + '</div>';
+    return '<div class="prow">' + carSvg(col(p.col), 38) + '<span class="pn">' + esc(p.name) + (id === S.me ? ' (ഞാൻ)' : '') + (admin && p.ph ? '<small class="ph">📱 ' + esc(phTxt(p.ph)) + '</small>' : '') + '</span>' + (p.online ? '' : '<span class="tag">ഓഫ്‌ലൈൻ</span>') + (admin ? '<button class="btn sec sm kick" data-act="kick" data-id="' + esc(id) + '">നീക്കുക</button>' : '') + '</div>';
   }).join('') + (racers.length < 2 ? '<p class="mut">കുറഞ്ഞത് 2 റേസർമാർ വേണം. കോഡ് / ലിങ്ക് കൂട്ടുകാർക്ക് അയക്കൂ.</p>' : '') + '</div>';
-  if (specs.length) h += '<div class="card"><h3>👀 കാണികൾ (' + specs.length + ')</h3>' + specs.map(function (id) { var p = r.players[id]; return '<div class="prow"><span class="pn">' + esc(p.name) + (id === S.me ? ' (ഞാൻ)' : '') + '</span>' + (id === r.adm ? '<span class="tag gold">🛡️ അഡ്മിൻ</span>' : '') + (p.online ? '' : '<span class="tag">ഓഫ്‌ലൈൻ</span>') + '</div>'; }).join('') + '</div>';
-  h += '<div class="card">' + (me.role === 'r' ? '<button class="btn sec" data-act="role" data-r="s">👀 കാണിയായി മാറുക</button>' : (racers.length < E.MAX_RACERS ? '<button class="btn" data-act="role" data-r="r">🏎️ റേസറായി ചേരുക</button>' : '<p class="mut">11 റേസർമാർ ആയി. നിങ്ങൾ കാണിയാണ്.</p>')) + '</div>';
+  if (r.adm) h += '<div class="card"><div class="prow"><span class="pn">🛡️ ' + esc(nm(r.adm)) + (r.adm === S.me ? ' (ഞാൻ)' : '') + '</span><span class="tag gold">അഡ്മിൻ · കാർ ഇല്ല</span></div></div>';
+  specs = specs.filter(function (id) { return id !== r.adm; });
+  if (specs.length) h += '<div class="card"><h3>👀 കാണികൾ (' + specs.length + ')</h3>' + specs.map(function (id) { var p = r.players[id]; return '<div class="prow"><span class="pn">' + esc(p.name) + (id === S.me ? ' (ഞാൻ)' : '') + '</span>' + (p.online ? '' : '<span class="tag">ഓഫ്‌ലൈൻ</span>') + (admin ? '<button class="btn sec sm kick" data-act="kick" data-id="' + esc(id) + '">നീക്കുക</button>' : '') + '</div>'; }).join('') + '</div>';
+  if (!admin) h += '<div class="card">' + (me.role === 'r' ? '<button class="btn sec" data-act="role" data-r="s">👀 കാണിയായി മാറുക</button>' : (racers.length < E.MAX_RACERS ? (E.validPh(me.ph) ? '' : '<label class="lbl">റേസറാകാൻ മൊബൈൽ നമ്പർ (10 അക്കം)</label><input id="lobPh" type="tel" inputmode="numeric" maxlength="14" value="' + esc(LS.get('zrr_phone', '')) + '">') + '<button class="btn" data-act="role" data-r="r">🏎️ റേസറായി ചേരുക</button>' : '<p class="mut">11 റേസർമാർ ആയി. നിങ്ങൾ കാണിയാണ്.</p>')) + '</div>';
   h += '<div class="card"><h3>ചോദ്യ സെറ്റ്</h3>' + setPicker(r.set, admin, 'roomSet') + '</div>';
-  if (admin) h += '<div class="card"><p class="mut">🛡️ നിങ്ങൾ അഡ്മിൻ. ഓരോ ചോദ്യത്തിനും ഓരോ കാറിനും ശരി / തെറ്റ് കൊടുക്കണം. കളിക്കാതെ നോക്കാൻ മാത്രമെങ്കിൽ «കാണിയായി മാറുക» അമർത്തുക.</p></div><button class="btn gold" data-act="start"' + (racers.length < 2 ? ' disabled' : '') + '>🏁 റേസ് തുടങ്ങുക</button>';
+  if (admin) h += '<div class="card admnote"><p>🛡️ <b>നിങ്ങൾ അഡ്മിൻ. നിങ്ങൾക്ക് കാർ ഇല്ല</b>, നിങ്ങൾ കളിക്കില്ല; റേസ് നിയന്ത്രിക്കാൻ മാത്രം.</p><p class="small">റേസ് സമയത്ത് ട്രാക്കും «സ്ഥാനങ്ങൾ»-ഉം ഓരോരുത്തരുടെയും മാർക്കും നിങ്ങളുടെ സ്ക്രീനിൽ എപ്പോഴും കാണാം. ഉത്തരം അമർത്തിയ ക്രമത്തിൽ ഒരാളെ മാത്രം കാണിക്കും; അയാൾക്ക് തീരുമാനം കൊടുത്താൽ അടുത്ത ആൾ. അറിയാത്ത നമ്പർ ഉണ്ടെങ്കിൽ «നീക്കുക».</p></div><button class="btn gold" data-act="start"' + (racers.length < 2 ? ' disabled' : '') + '>🏁 റേസ് തുടങ്ങുക</button>' + (racers.length < 2 ? '<p class="small center">കുറഞ്ഞത് 2 റേസർമാർ വേണം (അഡ്മിനെ എണ്ണില്ല)</p>' : '');
   else if (!r.adm) h += '<div class="card wait">🛡️ അഡ്മിൻ ഇതുവരെ റൂമിൽ ഇല്ല. അഡ്മിൻ ജോയിൻ ചെയ്താലേ റേസ് തുടങ്ങൂ.' + (isAdmPhone() ? '<button class="btn" data-act="claimRoom">🛡️ ഞാൻ അഡ്മിൻ</button>' : '') + '</div>';
   else h += '<div class="card wait">⏳ അഡ്മിൻ (' + esc(nm(r.adm)) + ') റേസ് തുടങ്ങാൻ കാത്തിരിക്കുന്നു…</div>';
   h += rulesHtml() + '<button class="btn sec" data-act="leave">റൂം വിടുക</button>';
@@ -562,8 +604,9 @@ function renderLapline() {
   var h;
   if (c) { var q = Math.min(c.q, E.ROUNDS - 1); h = '<span class="lc">🏁 ലാപ്പ് ' + (Math.floor(q / E.CPS) + 1) + '/' + E.LAPS + ' · ചോദ്യം ' + Math.min(c.q + 1, E.ROUNDS) + '/' + E.ROUNDS + '</span>'; }
   else h = '<span class="lc">🏁 റേസ് നടക്കുന്നു</span>';
+  if (c) h += '<span class="mini mk">⭐' + (c.mk || 0) + '</span>';
   if (c) h += '<span class="mini"><b>' + pos + '</b>/' + g.order.length + '</span><span class="mini ' + (c.b < E.BAT_LOW ? 'low' : '') + '">🔋' + Math.round(c.b) + '%</span><span class="mini">🔥' + [0, 1, 2].map(function (k) { return k < (c.st % 3) ? '●' : '○'; }).join('') + '</span>';
-  else h += '<span class="mini">👀 കാണി</span>';
+  else h += '<span class="mini">' + (amAdmin() ? '🛡️ അഡ്മിൻ' : '👀 കാണി') + '</span>';
   $('#lapline').innerHTML = h;
 }
 function renderRaceBar(slide) {
@@ -632,6 +675,8 @@ function renderPanel() {
       h += '</div>';
     } else if (c && c.fin) h += '<div class="card wait">🏁 നിങ്ങൾ ഫിനിഷ് ചെയ്തു (സ്ഥാനം ' + c.fin + '). മറ്റുള്ളവർ ഓടുന്നു…</div>';
     else if (c) h += '<div class="card wait">30 ചോദ്യം കഴിഞ്ഞു. മറ്റുള്ളവർ ഓടുന്നു…</div>';
+    else if (amAdmin()) h += '';
+    else if ((r.players[S.me] || {}).out) h += '<div class="card wait">അഡ്മിൻ നിങ്ങളെ ഈ റേസിൽ നിന്ന് നീക്കി.</div>';
     else h += '<div class="card wait">👀 കാണി: റേസ് കാണാം. ഓരോരുത്തരും അവരവരുടെ ചോദ്യത്തിൽ.</div>';
   } else { key = 'x'; h = ''; }
   if (S.panelKey === key) return;
@@ -640,42 +685,50 @@ function renderPanel() {
   var gf = $('#gameFoot'); if (gf && !gf.innerHTML) gf.innerHTML = '<button class="btn sec sm leavebtn" data-act="leave">' + (S.solo ? 'സോളോ നിർത്തുക' : 'റൂം വിടുക') + '</button>';
   tick();
 }
-// ------------------------------------------------------------ admin panel (per question)
+// ------------------------------------------------------------ admin panel: ONE person at a time, in answer order
 function amAdmin() { return !!S.room && E.isAdmin(S.room, S.solo ? 'solo' : S.me); }
+function slotTxt(n) { return 'ഈ ചോദ്യത്തിൽ ശരി കിട്ടുന്നവരിൽ ക്രമം ' + n; }
+function marksTable(r, admin) {
+  var g = r.g, ids = E.marksRank(r);
+  return '<div class="card marks"><h3>⭐ മാർക്ക് (ഈ കളി)</h3><p class="small">ശരി കിട്ടിയ ക്രമത്തിൽ: 1-ആം ആൾ 5, 2-ആം 3, 3-ആം 2, ബാക്കി 1. തെറ്റ് = 0. റിപ്പയർ = 0.</p><table class="tbl mtbl"><tr><th>#</th><th>പേര്</th><th>ചോദ്യം</th><th>ചുവട്</th><th>⭐</th>' + (admin && !r.solo ? '<th></th>' : '') + '</tr>' + ids.map(function (id, i) {
+    var p = r.players[id] || {}, c = g.cars[id], where = c.out ? 'നീക്കി' : c.fin ? '🏁' : c.pit ? '🔧 പിറ്റ്' : Math.min(c.q + 1, E.ROUNDS) + '/' + E.ROUNDS;
+    return '<tr class="' + (id === S.me ? 'me' : '') + (c.out ? ' out' : '') + '"><td>' + (i + 1) + '</td><td><i class="dot" style="background:' + col(p.col) + '"></i>' + esc(p.name) + (p.bot ? ' 🤖' : '') + (admin && p.ph ? '<br><small class="ph">📱 ' + esc(phTxt(p.ph)) + '</small>' : '') + '</td><td>' + where + '</td><td>' + c.d + '</td><td><b>' + (c.mk || 0) + '</b></td>' +
+      (admin && !r.solo ? '<td>' + (c.out ? '' : '<button class="btn sec sm kick" data-act="kick" data-id="' + esc(id) + '">നീക്കുക</button>') + '</td>' : '') + '</tr>';
+  }).join('') + '</table></div>';
+}
 function renderAdmin() {
   var el = $('#adm'); if (!el) return;
   var r = S.room, g = r.g;
   if (!amAdmin() || g.phase !== 'q') { if (el.innerHTML) el.innerHTML = ''; S.admKey = ''; return; }
-  var groups = E.adminView(r, QS), myC = g.cars[S.me];
-  var myKey = myC && !E.isDone(myC) && !E.answered(r, S.me) ? (myC.pit ? null : 'cp|' + myC.q) : null; // admin racing too: his own question stays hidden until he answers
-  var key = g.seq + ':' + (myKey || '') + groups.map(function (gr) { return gr.key + '=' + gr.list.map(function (e) { return e.id + e.ans + e.i; }).join('.'); }).join(',');
+  var qu = E.queue(r), head = qu[0], myC = g.cars[S.me];
+  // solo: the player is also racing; the next person's answer stays hidden while he is on the same question
+  var hide = head && head !== S.me && myC && !E.isDone(myC) && !E.answered(r, S.me) && !myC.pit && !g.cars[head].pit && g.cars[head].q === myC.q;
+  var key = g.seq + ':' + qu.join(',') + ':' + (head ? JSON.stringify(g.ans[head]) : '') + ':' + hide + ':' + g.order.map(function (id) { var c = g.cars[id]; return c.q + '.' + c.mk + '.' + c.pit + '.' + (c.out || 0); }).join(',');
   if (S.admKey === key) return; S.admKey = key;
-  var all = [].concat.apply([], groups.map(function (gr) { return gr.list; })), waitN = all.filter(function (e) { return e.ans; }).length;
-  var h = '<div class="card admin"><div class="admh"><b>🛡️ അഡ്മിൻ</b><span class="small">തീരുമാനം കാത്തിരിക്കുന്നവർ: ' + waitN + '</span></div><p class="small">ഒരാൾക്ക് «ശരി» കൊടുത്താൽ ആ ആളുടെ കാർ മാത്രം നീങ്ങും, അയാൾക്ക് ഉടൻ അടുത്ത ചോദ്യം. മറ്റുള്ളവർ അവരുടെ ചോദ്യത്തിൽ തന്നെ നിൽക്കും.</p>';
-  if (!groups.length) h += '<p class="mut">എല്ലാ കാറുകളും കഴിഞ്ഞു.</p>';
-  h += groups.map(function (gr) {
-    var q = gr.x.q || { o: [] }, hide = myKey && gr.key === myKey;
-    var head = '<div class="grh">' + (gr.pit ? '🔧 റിപ്പയർ ചോദ്യം' : 'ചോദ്യം ' + (gr.n + 1) + '/' + E.ROUNDS) + ' · ' + gr.list.length + ' കാർ</div>';
-    if (hide) return '<div class="grp">' + head + '<p class="mut">ആദ്യം നിങ്ങളുടെ ഉത്തരം അമർത്തുക. അതിനു ശേഷം ഈ ചോദ്യത്തിൽ ആരൊക്കെ എന്ത് അമർത്തി എന്ന് കാണാം.</p></div>';
-    var first = gr.firstOk ? r.players[gr.firstOk] : null, n = 0, okRank = 0;
-    var x = head + '<div class="admq">' + esc(q.q) + '<br>ആപ്പിലെ ശരിയുത്തരം: <b>' + esc(q.o[q.a]) + '</b></div>' +
-      (gr.waiting ? '<div class="first">' + (first ? '🥇 ഈ ചോദ്യത്തിൽ ആദ്യം ശരി അമർത്തിയത്: <b>' + esc(first.name) + '</b>' : 'ഈ ചോദ്യത്തിൽ ഇതുവരെ ആരും ശരി അമർത്തിയിട്ടില്ല') + '</div>' : '');
-    x += gr.list.map(function (e) {
-      var p = r.players[e.id] || {};
-      var who = '<span class="anum">' + (e.ans ? (++n) : '…') + '</span><i class="dot" style="background:' + col(p.col) + '"></i><b class="anm">' + esc(p.name) + (e.id === S.me ? ' (ഞാൻ)' : '') + (p.bot ? ' 🤖' : '') + '</b>';
-      if (!e.ans) return '<div class="arow"><div>' + who + ' <span class="small">ആലോചിക്കുന്നു…</span></div></div>';
-      var info = '<div class="ainfo">അമർത്തിയത്: <b>' + esc(q.o[e.i]) + '</b> ' + (e.appOk ? '<span class="tag okt">ആപ്പിൽ ശരി · ക്രമം ' + (++okRank) + '</span>' : '<span class="tag badt">ആപ്പിൽ തെറ്റ്</span>') + '</div>';
-      var btns = '<div class="abtn"><button class="btn sm" data-act="mark" data-id="' + esc(e.id) + '" data-k="' + esc(e.x.key) + '" data-v="1">✅ ശരി, മുന്നോട്ട്</button><button class="btn sm red" data-act="mark" data-id="' + esc(e.id) + '" data-k="' + esc(e.x.key) + '" data-v="2">❌ തെറ്റ്, പിറ്റ് സ്റ്റോപ്പ്</button></div>';
-      return '<div class="arow">' + who + info + btns + '</div>';
-    }).join('');
-    return '<div class="grp">' + x + '</div>';
-  }).join('');
-  el.innerHTML = h + '</div>';
+  var h = '<div class="card admin"><div class="admh"><b>🛡️ അഡ്മിൻ · അടുത്ത ആൾ</b><span class="small">കാത്തിരിക്കുന്നവർ: <b id="qcount">' + qu.length + '</b></span></div>' +
+    '<p class="small">ആദ്യം ഉത്തരം അമർത്തിയ ആളെ ആദ്യം കാണിക്കും. അയാൾക്ക് തീരുമാനം കൊടുത്താൽ ഉടൻ അടുത്ത ആൾ.</p>';
+  if (!E.activeIds(r).length) h += '<p class="mut">എല്ലാ കാറുകളും കഴിഞ്ഞു.</p>';
+  else if (!head) h += '<div class="nextp none">⏳ ഇപ്പോൾ ആരും ഉത്തരം അമർത്തി കാത്തിരിക്കുന്നില്ല. ഉത്തരം വന്നാൽ ഇവിടെ കാണും.</div>';
+  else if (hide) h += '<div class="nextp none">ആദ്യം നിങ്ങളുടെ ഉത്തരം അമർത്തുക. അതിനു ശേഷം അടുത്ത ആളുടെ ഉത്തരം കാണാം.</div>';
+  else {
+    var p = r.players[head] || {}, c = g.cars[head], x = E.questionFor(r, head, QS), q = x.q || { o: [] }, an = g.ans[head], appOk = +an.i === q.a, nm2 = E.nextMarks(r, head);
+    var slot = +(g.qm['q' + c.q] || 0) + 1;
+    h += '<div class="nextp" data-id="' + esc(head) + '"><div class="npwho"><i class="dot big" style="background:' + col(p.col) + '"></i><b class="anm">' + esc(p.name) + (head === S.me ? ' (ഞാൻ)' : '') + (p.bot ? ' 🤖' : '') + '</b>' + (p.ph ? '<span class="ph">📱 ' + esc(phTxt(p.ph)) + '</span>' : '') + '</div>' +
+      '<div class="npq">' + (x.pit ? '🔧 റിപ്പയർ ചോദ്യം (പിറ്റ് സ്റ്റോപ്പ്)' : 'ചോദ്യം ' + (c.q + 1) + '/' + E.ROUNDS) + ' · ⭐ ഇതുവരെ ' + (c.mk || 0) + ' മാർക്ക്</div>' +
+      '<div class="admq">' + esc(q.q) + '<br>ആപ്പിലെ ശരിയുത്തരം: <b>' + esc(q.o[q.a]) + '</b></div>' +
+      '<div class="ainfo">അമർത്തിയത്: <b>' + esc(q.o[an.i]) + '</b> ' + (appOk ? '<span class="tag okt">ആപ്പിൽ ശരി</span>' : '<span class="tag badt">ആപ്പിൽ തെറ്റ്</span>') + '</div>' +
+      '<div class="small npm">' + (x.pit ? 'റിപ്പയർ: ശരി കൊടുത്താൽ കാർ തിരികെ ട്രാക്കിൽ, മാർക്ക് ഇല്ല.' : 'ശരി കൊടുത്താൽ: +5 ചുവട് · ⭐ ' + nm2 + ' മാർക്ക് (' + slotTxt(slot) + '). തെറ്റ് = 0, പിറ്റ് സ്റ്റോപ്പ്.') + '</div>' +
+      '<div class="abtn"><button class="btn" data-act="mark" data-id="' + esc(head) + '" data-k="' + esc(x.key) + '" data-v="1">✅ ശരി, മുന്നോട്ട്</button><button class="btn red" data-act="mark" data-id="' + esc(head) + '" data-k="' + esc(x.key) + '" data-v="2">❌ തെറ്റ്, പിറ്റ് സ്റ്റോപ്പ്</button></div></div>';
+    if (qu.length > 1) h += '<p class="small center">ഇതിനു ശേഷം ' + (qu.length - 1) + ' പേർ കൂടി കാത്തിരിക്കുന്നു (ഉത്തരം അമർത്തിയ ക്രമത്തിൽ വരും)</p>';
+  }
+  if (isAdmPhone() && !S.solo) h += '<button class="btn sec" data-act="addqRace">➕ ചോദ്യം ചേർക്കുക (ഈ റേസ് മാറില്ല)</button>';
+  h += '</div>' + marksTable(r, true);
+  el.innerHTML = h;
 }
 function resText(x) {
-  if (x.k === 'ok') return (x.n ? '🔥 നൈട്രോ ബൂസ്റ്റ്! ' : '✅ അഡ്മിൻ: ശരി! ') + '+' + x.d + ' ചുവട്' + (x.o ? ' (ശരി കിട്ടിയവരിൽ ക്രമം ' + x.o + ')' : '') + (x.lo ? ' (ബാറ്ററി കുറവ്, വേഗം കുറഞ്ഞു)' : '') + (x.nn ? ' · നൈട്രോയ്ക്ക് ബാറ്ററി പോരാ' : '') + (x.fin ? ' · 🏁 ഫിനിഷ്! സ്ഥാനം ' + x.fin : '');
-  if (x.k === 'wrong') return '💥 അഡ്മിൻ: തെറ്റ്. ബ്രേക്ക്ഡൗൺ. കാർ പിറ്റ് സ്റ്റോപ്പിലേക്ക്';
-  if (x.k === 'fix') return '🔧 റിപ്പയർ ശരിയായി! ബാറ്ററി ചാർജ് ചെയ്തു, കാർ തിരികെ റേസിൽ';
+  if (x.k === 'ok') return (x.n ? '🔥 നൈട്രോ ബൂസ്റ്റ്! ' : '✅ അഡ്മിൻ: ശരി! ') + '+' + x.d + ' ചുവട്' + (x.o ? ' (ശരി കിട്ടിയവരിൽ ക്രമം ' + x.o + ')' : '') + (x.lo ? ' (ബാറ്ററി കുറവ്, വേഗം കുറഞ്ഞു)' : '') + (x.nn ? ' · നൈട്രോയ്ക്ക് ബാറ്ററി പോരാ' : '') + (x.mk ? ' · ⭐ +' + x.mk + ' മാർക്ക്' : '') + (x.fin ? ' · 🏁 ഫിനിഷ്! സ്ഥാനം ' + x.fin : '');
+  if (x.k === 'wrong') return '💥 അഡ്മിൻ: തെറ്റ് (0 മാർക്ക്). ബ്രേക്ക്ഡൗൺ. കാർ പിറ്റ് സ്റ്റോപ്പിലേക്ക്';
+  if (x.k === 'fix') return '🔧 റിപ്പയർ ശരിയായി! ബാറ്ററി ചാർജ് ചെയ്തു, കാർ തിരികെ റേസിൽ (റിപ്പയറിന് മാർക്ക് ഇല്ല)';
   if (x.k === 'pitfail') return '🔧 റിപ്പയർ: അഡ്മിൻ തെറ്റ് തന്നു. കാർ ഇനിയും പിറ്റിൽ';
   if (x.k === 'na') return '⏸️ ഈ ചോദ്യത്തിന് ഉത്തരം ഇല്ല. കാർ ഈ തവണ നിന്നു';
   return '';
@@ -695,6 +748,15 @@ function renderResult() {
     var p = r.players[id] || {}, c = g.cars[id];
     return '<tr' + (id === S.me ? ' class="me"' : '') + '><td>' + (i + 1) + '</td><td><i class="dot" style="background:' + col(p.col) + '"></i>' + esc(p.name) + '</td><td>' + (c.fin ? '🏁' : c.d) + '</td><td>' + c.ok + '</td><td>' + c.nit + '</td><td>' + c.brk + '</td></tr>';
   }).join('') + '</table></div>';
+  h += '<div class="card"><h3>⭐ ഈ കളിയിലെ മാർക്ക്</h3><table class="tbl"><tr><th>#</th><th>പേര്</th><th>⭐ മാർക്ക്</th><th>ദൂരം</th></tr>' + E.marksRank(r).map(function (id, i) {
+    var p = r.players[id] || {}, c = g.cars[id];
+    return '<tr' + (id === S.me ? ' class="me"' : '') + '><td>' + (i + 1) + '</td><td><i class="dot" style="background:' + col(p.col) + '"></i>' + esc(p.name) + (admin && !S.solo && p.ph ? '<br><small class="ph">📱 ' + esc(phTxt(p.ph)) + '</small>' : '') + (c.out ? ' <small>(നീക്കി)</small>' : '') + '</td><td><b>' + (c.mk || 0) + '</b></td><td>' + (c.fin ? '🏁' : c.d) + '</td></tr>';
+  }).join('') + '</table></div>';
+  if (!S.solo && admin) {
+    if (g.sv) h += '<div class="card ok">✅ ഈ കളിയിലെ മാർക്ക് ഓരോ ഫോൺ നമ്പറിന്റെയും സ്റ്റാൻഡിംഗിൽ ചേർത്തു.<button class="btn sec sm" data-act="stand" style="margin-top:8px">🏆 സ്റ്റാൻഡിംഗ് കാണുക</button></div>';
+    else if (S.standErr) h += '<div class="card warn">സ്റ്റാൻഡിംഗിൽ ചേർക്കാൻ പറ്റിയില്ല: ' + esc(S.standErr) + '<button class="btn sm" data-act="saveStand" style="margin-top:8px">വീണ്ടും ശ്രമിക്കുക</button></div>';
+    else h += '<div class="card wait">സ്റ്റാൻഡിംഗിൽ ചേർക്കുന്നു…</div>';
+  } else if (!S.solo && g.sv) h += '<p class="small center">ഈ കളിയിലെ മാർക്ക് സ്റ്റാൻഡിംഗിൽ ചേർത്തു.</p>';
   h += reviewHtml(r);
   h += academyBtn();
   if (S.solo) h += '<button class="btn" data-act="solo">🔁 വീണ്ടും സോളോ റേസ് (പുതിയ ചോദ്യ ക്രമം)</button>';
@@ -702,6 +764,48 @@ function renderResult() {
   else h += '<div class="card wait">അഡ്മിൻ പുതിയ റേസ് തുടങ്ങാൻ കാത്തിരിക്കുക</div>';
   h += '<button class="btn sec" data-act="leave">ഹോമിലേക്ക്</button>';
   $('#result').innerHTML = h;
+  if (!S.solo && admin && !g.sv && !S.standErr) saveStanding();
+}
+// ------------------------------------------------------------ cross-game standing (by phone number, admin only)
+// Stored at rallyStand/{PIN hash}/ : only a phone that knows the admin PIN can read or write it, and the Firebase
+// rules accept an addition only for a FINISHED room, exactly the marks that car earned, once per game.
+function standPath() { return 'rallyStand/' + admHash(); }
+function saveStanding(force) {
+  var r = S.room; if (!r || S.solo || !db || !isAdmPhone() || r.status !== 'finished' || !r.g || r.g.sv || r.adm !== S.me) return;
+  if (S.standBusy === r.code + r.createdAt && !force) return; S.standBusy = r.code + r.createdAt;
+  var g = r.g, sp = standPath();
+  db.ref(sp + '/p').once('value').then(function (snap) {
+    var cur = snap.val() || {}, u = {}, n = 0;
+    u[sp + '/g/' + r.code] = { t: r.createdAt };
+    g.order.forEach(function (id) {
+      var c = g.cars[id], p = r.players[id] || {}; if (!c || c.out || !E.validPh(c.ph)) return;
+      var o = cur[c.ph] || {}; n++;
+      u[sp + '/p/' + c.ph] = { n: String(p.name || '').slice(0, 20), m: (+o.m || 0) + (c.mk || 0), c: (+o.c || 0) + 1, lc: r.code, lp: id, lt: r.createdAt };
+    });
+    u[ROOMS + r.code + '/g/sv'] = 1;
+    return db.ref().update(u).then(function () { toast('⭐ ' + n + ' പേരുടെ മാർക്ക് സ്റ്റാൻഡിംഗിൽ ചേർത്തു', true); });
+  }).catch(function (e) { S.standErr = /permission/i.test(e && e.message) ? 'Firebase നിയമം പുതുക്കിയിട്ടില്ല / നേരത്തെ ചേർത്തു / PIN മാറി' : 'ഇന്റർനെറ്റ് പ്രശ്നം'; S.standBusy = null; render(); });
+}
+function openStanding() {
+  if (!isAdmPhone()) { S.view = 'editor'; if (S.room) leave(); render(); return toast('സ്റ്റാൻഡിംഗ് കാണാൻ അഡ്മിൻ PIN വേണം'); }
+  if (S.room) { if (S.room.status === 'racing' && !confirm('റൂം വിട്ട് സ്റ്റാൻഡിംഗ് കാണണോ?')) return; leave(); }
+  S.view = 'stand'; S.stand = null; S.standLoadErr = ''; render();
+  db.ref(standPath() + '/p').once('value').then(function (s) { S.stand = s.val() || {}; if (S.view === 'stand') render(); })
+    .catch(function (e) { S.standLoadErr = /permission/i.test(e && e.message) ? 'Firebase നിയമം പുതുക്കിയിട്ടില്ല അല്ലെങ്കിൽ PIN മാറി' : 'ഇന്റർനെറ്റ് പ്രശ്നം'; if (S.view === 'stand') render(); });
+  try { window.scrollTo(0, 0); } catch (e) {}
+}
+function renderStanding() {
+  var h = '<div class="row edtop"><button class="btn sec sm" data-act="home">← ഹോം</button><h2>🏆 സ്റ്റാൻഡിംഗ്</h2></div>';
+  h += '<div class="card"><p class="small">എല്ലാ റൂം കളികളിലെയും മാർക്ക്, ഫോൺ നമ്പർ അനുസരിച്ച് (ഇതേ നമ്പർ = ഇതേ ആൾ). ഓരോ കളി കഴിയുമ്പോഴും അഡ്മിൻ ഫോൺ തനിയെ ചേർക്കും. സോളോ കളികൾ ഇതിൽ ഇല്ല. അഡ്മിന് മാത്രം കാണാം.</p></div>';
+  if (S.standLoadErr) h += '<div class="card warn">' + esc(S.standLoadErr) + '</div>';
+  else if (!S.stand) h += '<div class="card wait">ലോഡ് ചെയ്യുന്നു…</div>';
+  else {
+    var list = Object.keys(S.stand).map(function (ph) { var x = S.stand[ph] || {}; return { ph: ph, n: x.n, m: +x.m || 0, c: +x.c || 0 }; }).sort(function (a, b) { return b.m - a.m || b.c - a.c || (a.ph < b.ph ? -1 : 1); });
+    h += '<div class="card"><table class="tbl stbl"><tr><th>#</th><th>പേര് / ഫോൺ</th><th>⭐ ആകെ</th><th>കളി</th></tr>' + (list.length ? list.map(function (x, i) {
+      return '<tr><td>' + (i + 1) + '</td><td>' + esc(x.n) + '<br><small class="ph">📱 ' + esc(phTxt(x.ph)) + '</small></td><td><b>' + x.m + '</b></td><td>' + x.c + '</td></tr>';
+    }).join('') : '<tr><td colspan="4" class="mut">ഇതുവരെ ഒരു കളിയും കഴിഞ്ഞിട്ടില്ല.</td></tr>') + '</table></div>';
+  }
+  $('#editor').innerHTML = h;
 }
 function reviewHtml(r) {
   var g = r.g, list = (g.miss && g.miss[S.me]) || [];
@@ -747,20 +851,9 @@ function renderEditor() {
     $('#editor').innerHTML = h; return;
   }
   var nx = E.nextCustomSet(S.cq || {}), editing = !!S.ed.editId;
+  h += '<button class="btn sec" data-act="stand">🏆 സ്റ്റാൻഡിംഗ് (എല്ലാ കളികളിലെയും മാർക്ക്)</button>';
   h += '<div class="card"><h3>സെറ്റുകൾ</h3>' + customProgress(false) + '</div>';
-  h += '<div class="card edform"><h3>' + (editing ? '✏️ ചോദ്യം മാറ്റുക (' + esc(E.optName(S.ed.editN)) + ')' : '➕ പുതിയ ചോദ്യം') + '</h3>' +
-    (editing ? '' : '<p class="small">ഇത് പോകുന്നത്: <b>' + esc(nx ? nx.name : '') + '</b> (' + ((nx ? nx.count : 0) + 1) + '/' + E.SET_SIZE + ')</p>') +
-    '<label class="lbl">ചിത്രം (വേണമെങ്കിൽ)</label><div class="warnimg">⚠️ മനുഷ്യരുടെയോ മൃഗങ്ങളുടെയോ ചിത്രം ചേർക്കരുത്. കമ്പോണന്റ്, സർക്യൂട്ട്, ഉപകരണം, ഫോൺ ഭാഗങ്ങൾ മാത്രം.</div>' +
-    '<input id="edFile" type="file" accept="image/*" hidden>';
-  var curImg = S.ed.imgChanged ? S.ed.img : (editing && S.ed.hadImg ? imgSrc(S.ed.editId) || 'wait' : null);
-  if (editing && S.ed.hadImg && !S.ed.imgChanged) loadImg(S.ed.editId);
-  if (curImg) h += '<div class="edimg">' + (curImg === 'wait' ? imgHtml(S.ed.editId, 'qimg') : '<div class="qimg"><img id="edPrev" src="' + curImg + '" alt="ചോദ്യ ചിത്രം"></div>') + '<div class="row"><button class="btn sec sm" data-act="edPick">🖼️ ചിത്രം മാറ്റുക</button><button class="btn sec sm" data-act="edNoImg">ചിത്രം വേണ്ട</button></div></div>';
-  else h += '<button class="btn sec" data-act="edPick">🖼️ ഫോണിൽ നിന്ന് ചിത്രം തിരഞ്ഞെടുക്കുക</button>';
-  h += '<label class="lbl">ചോദ്യം</label><textarea id="edQ" maxlength="400" placeholder="ഉദാ: ഇത് ഏത് കമ്പോണന്റ് ആണ്?">' + esc(S.ed.q || '') + '</textarea>' +
-    '<label class="lbl">4 ഉത്തരങ്ങൾ · ശരിയുത്തരത്തിന് ടിക്ക് ഇടുക</label>' + [0, 1, 2, 3].map(function (k) {
-      return '<label class="edopt"><input type="radio" name="edA" value="' + k + '"' + (S.ed.a === k ? ' checked' : '') + '><span class="k">' + (k + 1) + '</span><input id="edO' + k + '" maxlength="150" placeholder="ഉത്തരം ' + (k + 1) + '" value="' + esc(S.ed.o[k] || '') + '"><em>ശരി</em></label>';
-    }).join('') +
-    '<button class="btn" data-act="edSave" id="edSaveBtn">💾 സേവ് ചെയ്യുക</button>' + (editing ? '<button class="btn sec" data-act="edCancel">റദ്ദാക്കുക</button>' : '') + '</div>';
+  h += edFormHtml(editing, nx);
   // list of questions in one set
   var sets = customList().filter(function (x) { return x.count; });
   if (sets.length) {
@@ -776,6 +869,35 @@ function renderEditor() {
     '<button class="btn sec" data-act="admLock">🔒 ഈ ഫോണിൽ അഡ്മിൻ പൂട്ടുക</button></details>';
   $('#editor').innerHTML = h;
 }
+function edFormHtml(editing, nx) {
+  var h = '';
+  h += '<div class="card edform"><h3>' + (editing ? '✏️ ചോദ്യം മാറ്റുക (' + esc(E.optName(S.ed.editN)) + ')' : '➕ പുതിയ ചോദ്യം') + '</h3>' +
+    (editing ? '' : '<p class="small">ഇത് പോകുന്നത്: <b>' + esc(nx ? nx.name : '') + '</b> (' + ((nx ? nx.count : 0) + 1) + '/' + E.SET_SIZE + ')</p>') +
+    '<label class="lbl">ചിത്രം (വേണമെങ്കിൽ)</label><div class="warnimg">⚠️ മനുഷ്യർ, കുട്ടികൾ, മൃഗങ്ങൾ തുടങ്ങി ജീവനുള്ള ഒന്നിന്റെയും ചിത്രം ചേർക്കരുത്. കമ്പോണന്റ്, സർക്യൂട്ട്, ഉപകരണം, ഫോൺ ഭാഗങ്ങൾ മാത്രം.</div>' +
+    '<input id="edFile" type="file" accept="image/*" hidden>';
+  var curImg = S.ed.imgChanged ? S.ed.img : (editing && S.ed.hadImg ? imgSrc(S.ed.editId) || 'wait' : null);
+  if (editing && S.ed.hadImg && !S.ed.imgChanged) loadImg(S.ed.editId);
+  if (curImg) h += '<div class="edimg">' + (curImg === 'wait' ? imgHtml(S.ed.editId, 'qimg') : '<div class="qimg"><img id="edPrev" src="' + curImg + '" alt="ചോദ്യ ചിത്രം"></div>') + '<div class="row"><button class="btn sec sm" data-act="edPick">🖼️ ചിത്രം മാറ്റുക</button><button class="btn sec sm" data-act="edNoImg">ചിത്രം വേണ്ട</button></div></div>';
+  else h += '<button class="btn sec" data-act="edPick">🖼️ ഫോണിൽ നിന്ന് ചിത്രം തിരഞ്ഞെടുക്കുക</button>';
+  h += '<label class="lbl">ചോദ്യം</label><textarea id="edQ" maxlength="400" placeholder="ഉദാ: ഇത് ഏത് കമ്പോണന്റ് ആണ്?">' + esc(S.ed.q || '') + '</textarea>' +
+    '<label class="lbl">4 ഉത്തരങ്ങൾ · ശരിയുത്തരത്തിന് ടിക്ക് ഇടുക</label>' + [0, 1, 2, 3].map(function (k) {
+      return '<label class="edopt"><input type="radio" name="edA" value="' + k + '"' + (S.ed.a === k ? ' checked' : '') + '><span class="k">' + (k + 1) + '</span><input id="edO' + k + '" maxlength="150" placeholder="ഉത്തരം ' + (k + 1) + '" value="' + esc(S.ed.o[k] || '') + '"><em>ശരി</em></label>';
+    }).join('') +
+    '<button class="btn" data-act="edSave" id="edSaveBtn">💾 സേവ് ചെയ്യുക</button>' + (editing ? '<button class="btn sec" data-act="edCancel">റദ്ദാക്കുക</button>' : '') + '</div>';
+  return h;
+}
+// add a question during a race (admin): the same form in a sheet; the running race keeps its questions
+function openRaceEditor() { if (!isAdmPhone()) return toast('അഡ്മിൻ PIN വേണം'); edReset(); S.sheet = 'addq'; renderSheet(); }
+function closeSheet() { S.sheet = null; var sh = $('#sheet'); sh.hidden = true; sh.innerHTML = ''; edReset(); }
+function renderSheet() {
+  if (S.sheet !== 'addq') return;
+  if (S.ed.skipKeep) S.ed.skipKeep = false; else if ($('#edQ')) edKeep();
+  var nx = E.nextCustomSet(S.cq || {}), sh = $('#sheet'), top = sh.firstChild ? sh.firstChild.scrollTop : 0;
+  sh.innerHTML = '<div class="sheetin edsheet"><div class="row sheeth"><h3>➕ ചോദ്യം ചേർക്കുക</h3><button class="btn sec sm" data-act="sheetClose">✕ അടയ്ക്കുക</button></div>' +
+    '<p class="small">റേസ് നടക്കുമ്പോഴും ചേർക്കാം. <b>ഇപ്പോഴത്തെ റേസിലെ ചോദ്യങ്ങൾ മാറില്ല</b>; പുതിയ ചോദ്യം അടുത്ത സെറ്റിലേക്ക് പോകും (30 തികഞ്ഞാലേ ആ സെറ്റ് കളിക്കാൻ പറ്റൂ).</p>' + customProgress(true) + edFormHtml(false, nx) + '</div>';
+  sh.hidden = false; sh.firstChild.scrollTop = top;
+}
+function edRefresh() { if (S.sheet) renderSheet(); else render(); }
 function edSave() {
   edKeep(); var e = S.ed, q = (e.q || '').replace(/\s+/g, ' ').trim(), o = e.o.map(function (x) { return String(x || '').replace(/\s+/g, ' ').trim(); });
   if (!q) return toast('ചോദ്യം എഴുതുക');
@@ -791,7 +913,7 @@ function edSave() {
     S.edBusy = false; if (e.imgChanged && e.img) S.img[id] = e.img; else if (e.imgChanged) delete S.img[id];
     var cnt = Object.keys((S.cq || {})[n] || {}).length;
     toast('സേവ് ചെയ്തു: ' + E.optName(n) + ' (' + cnt + '/' + E.SET_SIZE + ')' + (cnt >= E.SET_SIZE && !e.editId ? ' · സെറ്റ് തികഞ്ഞു, ഇനി അടുത്ത സെറ്റ്' : ''), true);
-    S.ed.set = n; edReset(); render();
+    S.ed.set = n; if (S.sheet) { closeSheet(); return; } edReset(); render();
   }).catch(function (er) { S.edBusy = false; if (btn) { btn.disabled = false; btn.textContent = '💾 സേവ് ചെയ്യുക'; } admFail(er); });
 }
 function edEdit(n, id) {
@@ -807,7 +929,7 @@ function edDel(n, id) {
 document.addEventListener('change', function (ev) {
   if (!ev.target || ev.target.id !== 'edFile' || !ev.target.files || !ev.target.files[0]) return;
   edKeep(); toast('ചിത്രം ചെറുതാക്കുന്നു…', true);
-  compressImg(ev.target.files[0]).then(function (d) { S.ed.img = d; S.ed.imgChanged = true; render(); toast('ചിത്രം തയ്യാർ (' + Math.round(d.length * 0.75 / 1024) + ' kB)', true); })
+  compressImg(ev.target.files[0]).then(function (d) { S.ed.img = d; S.ed.imgChanged = true; edRefresh(); toast('ചിത്രം തയ്യാർ (' + Math.round(d.length * 0.75 / 1024) + ' kB)', true); })
     .catch(function () { toast('ഈ ചിത്രം തുറക്കാൻ പറ്റിയില്ല'); });
 });
 
@@ -821,12 +943,17 @@ document.addEventListener('click', function (ev) {
   else if (a === 'joinSpec') joinRoom(null, true);
   else if (a === 'solo') startSolo();
   else if (a === 'resumeSolo') resumeSolo();
-  else if (a === 'rejoin') { var s = LS.get('zrr_session'); if (s) connect(s.code, s.pid, s.name, s.tok); }
+  else if (a === 'rejoin') { var s = LS.get('zrr_session'); if (s) connect(s.code, s.pid, s.name, s.tok, false, s.ph); }
   else if (a === 'forget') { LS.del('zrr_session'); render(); }
   else if (a === 'leave') { if (S.room && S.room.status === 'racing' && !confirm('റേസിൽ നിന്ന് പുറത്തുപോകണോ?')) return; leave(); }
   else if (a === 'homeSet') { pickHomeSet(b.dataset.set); }
   else if (a === 'roomSet') dispatch({ type: 'setSet', set: b.dataset.set });
-  else if (a === 'role') dispatch({ type: 'role', role: b.dataset.r });
+  else if (a === 'role') { var lp = $('#lobPh'), ph2 = lp ? E.cleanPh(lp.value) : ''; if (lp && !E.validPh(ph2)) return toast('10 അക്ക മൊബൈൽ നമ്പർ നൽകുക (6, 7, 8, 9 ൽ തുടങ്ങണം)'); if (ph2) LS.set('zrr_phone', ph2); dispatch({ type: 'role', role: b.dataset.r, ph: ph2 || undefined }); }
+  else if (a === 'kick') { var kp = S.room && S.room.players[b.dataset.id]; if (kp && confirm((kp.name || '') + (kp.ph ? ' (' + kp.ph + ')' : '') + ' — ഈ ആളെ റൂമിൽ നിന്ന് നീക്കണോ?')) dispatch({ type: 'kick', pid: b.dataset.id }); }
+  else if (a === 'stand') openStanding();
+  else if (a === 'addqRace') openRaceEditor();
+  else if (a === 'sheetClose') closeSheet();
+  else if (a === 'saveStand') { S.standErr = ''; S.standTry = 0; saveStanding(true); }
   else if (a === 'start') dispatch({ type: 'start', seed: (Math.random() * 4294967295) >>> 0 });
   else if (a === 'reset') dispatch({ type: 'reset' });
   else if (a === 'ans') answer(+b.dataset.i);
@@ -840,7 +967,7 @@ document.addEventListener('click', function (ev) {
   else if (a === 'admLock') admLock();
   else if (a === 'edSet') { S.ed.set = +b.dataset.n; render(); }
   else if (a === 'edPick') { var fi = $('#edFile'); if (fi) fi.click(); }
-  else if (a === 'edNoImg') { S.ed.img = null; S.ed.imgChanged = true; edKeep(); render(); }
+  else if (a === 'edNoImg') { S.ed.img = null; S.ed.imgChanged = true; edKeep(); edRefresh(); }
   else if (a === 'edSave') edSave();
   else if (a === 'edEdit') edEdit(+b.dataset.n, b.dataset.id);
   else if (a === 'edDel') edDel(+b.dataset.n, b.dataset.id);
@@ -855,7 +982,7 @@ document.addEventListener('click', function (ev) {
 });
 document.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' && ev.target && ev.target.id === 'chatIn') chatSend(); });
 document.addEventListener('input', function (ev) { if (ev.target && ev.target.id === 'chatIn') updateChatCount(); });
-document.getElementById('sheet').addEventListener('click', function (ev) { if (ev.target.id === 'sheet') ev.target.hidden = true; });
+document.getElementById('sheet').addEventListener('click', function (ev) { if (ev.target.id === 'sheet') closeSheet(); });
 function copy(t, msg) {
   var done = function () { toast(msg || 'ലിങ്ക് കോപ്പി ചെയ്തു', true); };
   if (navigator.clipboard) navigator.clipboard.writeText(t).then(done, function () { prompt('കോപ്പി ചെയ്യുക', t); }); else prompt('കോപ്പി ചെയ്യുക', t);
@@ -871,7 +998,7 @@ function boot() {
   if (db) {
     var rr = qp.get('r'), pp = qp.get('p'), kk = qp.get('k');
     if (rr && pp && kk) { history.replaceState(null, '', location.pathname); useRejoinLink(rr.toUpperCase(), pp, kk); }
-    else { var ses = LS.get('zrr_session'); if (ses && ses.code && !ses.left) connect(ses.code, ses.pid, ses.name, ses.tok); }
+    else { var ses = LS.get('zrr_session'); if (ses && ses.code && !ses.left) connect(ses.code, ses.pid, ses.name, ses.tok, false, ses.ph); }
     setTimeout(cleanupOld, 4000);
   }
   if ('serviceWorker' in navigator && location.protocol === 'https:') window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); });

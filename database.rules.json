@@ -49,7 +49,27 @@
       "$code": {
         ".read": true,
         ".write": "newData.exists() || !data.child('createdAt').exists() || data.child('createdAt').val() < now - 86400000",
-        ".validate": "$code.matches(/^[A-Z0-9]{6}$/) && newData.child('v').val() === 4 && newData.child('createdAt').isNumber() && newData.child('createdAt').val() <= now + 600000 && newData.child('host').isString() && newData.child('status').isString() && newData.child('players').hasChildren() && !newData.child('g/order/11').exists() && (!data.exists() || newData.child('createdAt').val() === data.child('createdAt').val()) && (newData.child('adm').val() === data.child('adm').val() || (newData.child('adm').isString() && newData.parent().parent().child('rallyProof/r' + $code + '/t').val() === now))"
+        ".validate": "$code.matches(/^[A-Z0-9]{6}$/) && newData.child('v').val() === 5 && newData.child('createdAt').isNumber() && newData.child('createdAt').val() <= now + 600000 && newData.child('host').isString() && newData.child('status').isString() && newData.child('players').hasChildren() && !newData.child('g/order/11').exists() && (!data.exists() || newData.child('createdAt').val() === data.child('createdAt').val()) && (newData.child('adm').val() === data.child('adm').val() || (newData.child('adm').isString() && newData.parent().parent().child('rallyProof/r' + $code + '/t').val() === now))",
+        "players": {
+          "$pid": {
+            "ph": {
+              ".validate": "newData.isString() && newData.val().matches(/^[6-9][0-9]{9}$/)"
+            }
+          }
+        },
+        "g": {
+          "cars": {
+            "$id": {
+              ".validate": "(newData.child('dk').val() === data.child('dk').val() && newData.child('ph').val() === data.child('ph').val()) || (!data.exists() && !newData.child('dk').exists() && newData.child('mk').val() === 0) || (newData.child('dk').isString() && newData.child('dk').val() !== data.child('dk').val() && newData.child('ph').val() === data.child('ph').val() && data.parent().parent().child('ans/' + $id).exists() && newData.parent().parent().parent().parent().parent().child('rallyProof/m' + $code + '/t').val() === now)",
+              "mk": {
+                ".validate": "newData.isNumber() && (newData.val() === data.val() || (!data.exists() && newData.val() === 0) || (newData.parent().child('dk').val() !== data.parent().child('dk').val() && newData.val() >= data.val() && newData.val() <= data.val() + 5))"
+              },
+              "ph": {
+                ".validate": "newData.isString() && newData.val().matches(/^[6-9][0-9]{9}$/)"
+              }
+            }
+          }
+        }
       }
     },
     "rallyChat": {
@@ -136,6 +156,22 @@
         ".read": true,
         ".write": "newData.parent().parent().child('rallyProof/' + $qid + '/t').val() === now",
         ".validate": "newData.isString() && newData.val().beginsWith('data:image/jpeg;base64,') && newData.val().length <= 200000"
+      }
+    },
+    "rallyStand": {
+      "$h": {
+        ".read": "$h === root.child('rallyAdmin/h').val()",
+        ".write": "(newData.exists() && $h === newData.parent().parent().child('rallyAdmin/h').val()) || (!newData.exists() && $h === root.child('rallyAdmin/h').val() && newData.parent().parent().child('rallyProof/pin/t').val() === now)",
+        "g": {
+          "$code": {
+            ".validate": "(newData.child('t').isNumber() && newData.child('t').val() === root.child('rallyRooms/' + $code + '/createdAt').val() && root.child('rallyRooms/' + $code + '/status').val() === 'finished' && data.child('t').val() !== newData.child('t').val()) || newData.parent().parent().parent().parent().child('rallyProof/pin/t').val() === now"
+          }
+        },
+        "p": {
+          "$ph": {
+            ".validate": "$ph.matches(/^[6-9][0-9]{9}$/) && newData.hasChildren(['n', 'm', 'c', 'lc', 'lp', 'lt']) && newData.child('n').isString() && newData.child('n').val().length <= 20 && ((root.child('rallyRooms/' + newData.child('lc').val() + '/status').val() === 'finished' && newData.child('lt').val() === root.child('rallyRooms/' + newData.child('lc').val() + '/createdAt').val() && root.child('rallyRooms/' + newData.child('lc').val() + '/g/cars/' + newData.child('lp').val() + '/ph').val() === $ph && !root.child('rallyRooms/' + newData.child('lc').val() + '/g/cars/' + newData.child('lp').val() + '/out').exists() && newData.child('m').val() === (data.exists() ? data.child('m').val() : 0) + root.child('rallyRooms/' + newData.child('lc').val() + '/g/cars/' + newData.child('lp').val() + '/mk').val() && newData.child('c').val() === (data.exists() ? data.child('c').val() : 0) + 1 && newData.parent().parent().child('g/' + newData.child('lc').val() + '/t').val() === newData.child('lt').val() && data.parent().parent().child('g/' + newData.child('lc').val() + '/t').val() !== newData.child('lt').val()) || newData.parent().parent().parent().parent().child('rallyProof/pin/t').val() === now)"
+          }
+        }
       }
     }
   }

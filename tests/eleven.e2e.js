@@ -1,31 +1,31 @@
-// 11 racers + 1 extra (spectator) in one room, admin racing too, against the emulator.
+// 11 racers + admin (no car) + 1 extra (spectator) in one room, against the emulator. All answer at once; the admin
+// decides them one by one in answer order.
 const H = require('./_h'); const { ok } = H;
 (async () => {
   await H.resetDb();
   const b = await H.browser(); const pages = [];
-  for (let i = 0; i < 12; i++) pages.push(await H.phone(b, { admin: i === 0, dsf: i === 0 ? 2 : 1 }));
+  for (let i = 0; i < 13; i++) pages.push(await H.phone(b, { admin: i === 0, dsf: i === 0 ? 2 : 1 }));
   const A = pages[0];
   await A.goto(H.BASE); await A.fill('#nameIn', 'അൻവർ'); await A.click('[data-act=create]'); await A.waitForSelector('.code', { timeout: 15000 });
   const code = (await A.textContent('.code')).trim(); ok((await H.st(A)).adm === (await A.evaluate(() => ZRR.S.me)), 'admin phone creates the room as admin');
-  const names = ['സിയാദ്', 'ഫൈസൽ', 'റാഷിദ്', 'നൗഷാദ്', 'ഷമീർ', 'അജ്മൽ', 'ജാബിർ', 'ഹാരിസ്', 'സലീം', 'മുനീർ', 'അധിക'];
-  for (let i = 1; i < 12; i++) { const p = pages[i]; await p.goto(H.BASE + '?room=' + code); await p.fill('#nameIn', names[i - 1]); await p.click('[data-act=join]'); await p.waitForSelector('.code', { timeout: 15000 }); await p.waitForTimeout(250); }
+  const names = ['സിയാദ്', 'ഫൈസൽ', 'റാഷിദ്', 'നൗഷാദ്', 'ഷമീർ', 'അജ്മൽ', 'ജാബിർ', 'ഹാരിസ്', 'സലീം', 'മുനീർ', 'റമീസ്', 'അധിക'];
+  for (let i = 1; i < 13; i++) { const p = pages[i]; await p.goto(H.BASE + '?room=' + code); await p.fill('#nameIn', names[i - 1]); await p.fill('#phoneIn', String(9800000000 + i)); await p.click('[data-act=join]'); await p.waitForSelector('.code', { timeout: 15000 }); await p.waitForTimeout(250); }
   await A.waitForTimeout(2500);
-  ok((await A.textContent('#lobby')).includes('(11/11)'), 'lobby shows 11/11 racers');
-  ok((await H.st(pages[11])).role === 's', '12th person is a spectator');
+  ok((await A.textContent('#lobby')).includes('(11/11)'), 'lobby shows 11/11 racers (admin not counted)');
+  ok((await H.st(pages[12])).role === 's', '13th person is a spectator');
   await A.click('[data-act=start]');
-  let s = await H.until(A, s => s.phase === 'q', 15000); ok(s.n === 11, 'race with 11 cars');
-  await Promise.all(pages.slice(0, 11).map(async p => { await H.until(p, s => s.phase === 'q', 10000); await p.waitForSelector('[data-act=ans]', { timeout: 10000 }); return p.evaluate(() => { const a = ZRR.E.questionFor(ZRR.S.room, ZRR.S.me, ZRR.qs()).q.a; document.querySelector('[data-act=ans][data-i="' + a + '"]').click(); }); }));
-  for (let i = 0; i < 60; i++) { if (await A.evaluate(() => Object.keys(ZRR.S.room.g.ans).length === 11)) break; await A.waitForTimeout(200); }
-  ok(await A.evaluate(() => Object.keys(ZRR.S.room.g.ans).length === 11), 'all 11 simultaneous answers arrived');
-  const ids = await A.evaluate(() => ZRR.S.room.g.order);
-  // approve them one by one (admin racing too: he answered first above); each one alone moves to question 2
-  for (const [k, id] of ids.entries()) {
-    await A.waitForSelector(`[data-act=mark][data-id="${id}"][data-v="1"]`); await A.click(`[data-act=mark][data-id="${id}"][data-v="1"]`); await A.waitForTimeout(250);
-    if (k === 4) { const q = await A.evaluate(() => ZRR.S.room.g.order.map(id => ZRR.S.room.g.cars[id].q)); ok(q.filter(x => x === 1).length === 5 && q.filter(x => x === 0).length === 6, 'after 5 approvals: 5 cars on question 2, 6 still on question 1'); }
+  let s = await H.until(A, s => s.phase === 'q', 15000); ok(s.n === 11 && !(await A.evaluate(() => ZRR.S.room.g.cars[ZRR.S.me])), 'race with 11 cars, admin has no car');
+  await Promise.all(pages.slice(1, 12).map(async p => { await H.until(p, s => s.phase === 'q', 10000); await p.waitForSelector('[data-act=ans]', { timeout: 10000 }); return p.evaluate(() => { const a = ZRR.E.questionFor(ZRR.S.room, ZRR.S.me, ZRR.qs()).q.a; document.querySelector('[data-act=ans][data-i="' + a + '"]').click(); }); }));
+  for (let i = 0; i < 60; i++) { if ((await H.st(A)).q.length === 11) break; await A.waitForTimeout(200); }
+  const q = (await H.st(A)).q; ok(q.length === 11, 'all 11 simultaneous answers arrived; queue in answer order');
+  for (const [k, id] of q.entries()) {
+    const shown = await A.$$eval('#adm .nextp[data-id]', x => x.map(e => e.dataset.id)); if (shown.length !== 1 || shown[0] !== id) { ok(false, 'step ' + k + ': expected only ' + id + ', saw ' + shown); break; }
+    await A.click(`[data-act=mark][data-id="${id}"][data-v="1"]`); await A.waitForFunction(id => !ZRR.E.answered(ZRR.S.room, id), id, { timeout: 5000 });
   }
-  s = await H.until(A, s => true); const qs = await A.evaluate(() => ZRR.S.room.g.order.map(id => ZRR.S.room.g.cars[id].q + ':' + ZRR.S.room.g.cars[id].d));
-  ok(qs.every(x => x === '1:5'), 'all 11 approved: each +5 and on question 2');
-  await A.waitForTimeout(500); await H.shot(A, 'v3-mp-27-11-cars.png');
+  const mk = await A.evaluate(q => q.map(id => ZRR.S.room.g.cars[id].mk), q);
+  ok(mk.join() === '5,3,2,1,1,1,1,1,1,1,1', 'one at a time in answer order; marks 5,3,2 then 1: ' + mk.join());
+  ok(await A.evaluate(() => ZRR.S.room.g.order.every(id => ZRR.S.room.g.cars[id].q === 1 && ZRR.S.room.g.cars[id].d === 5)), 'each moved +5 to question 2');
+  await A.waitForTimeout(500); await H.shot(A, 'v32-13-11-cars-admin.png', true);
   const errs = pages.reduce((a, p) => a.concat(p.errs), []); ok(errs.length === 0, 'no page errors ' + JSON.stringify(errs.slice(0, 3)));
   await b.close(); H.done();
 })();

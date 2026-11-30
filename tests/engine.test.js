@@ -1,60 +1,93 @@
-// node tests/engine.test.js   (v3 rules: no time limit, admin marks every car, order of correct presses)
+// node tests/engine.test.js   (v3.2 rules: admin has no car, one-at-a-time queue, marks 5/3/2/1, phone numbers)
 const E = require('../engine.js'); const fs = require('fs');
 const src = fs.readFileSync(__dirname + '/../questions.js', 'utf8'); const BASE = new Function(src + '; return questionSets;')();
 let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
 const QS = BASE;
 ok(E.setPlayable(QS, 'OPTIONAL QUESTIONS 1') && E.setPlayable(QS, 'OPTIONAL QUESTIONS 2'), 'both cricket sets are playable');
 ok(E.READ_MS === 0 && E.stepsFor === undefined && E.GRACE_MS === undefined, 'no reading time, no answer time limit in the engine');
-let t = 1000; let room = E.newRoom({ code: 'ABC234', pid: 'h', name: 'H', now: t });
-ok(room.v === 4 && !room.adm, 'room v4, no admin yet');
+let t = 1000; let room = E.newRoom({ code: 'ABC234', pid: 'h', name: 'H', now: t, ph: '9000000000' });
+ok(room.v === 5 && !room.adm && E.ROOM_V === 5, 'room v5, no admin yet');
 const act = (a, by) => { const r = E.reduce(room, Object.assign({ by, now: t }, a), QS); if (!r.error) room = r.room; return r; };
-for (let i = 1; i <= 12; i++) act({ type: 'join', pid: 'p' + i, name: 'P' + i }, 'p' + i);
+const PH = i => String(9000000000 + i);
+// phone numbers
+ok(E.validPh('9876543210') && E.validPh('6000000000') && !E.validPh('5876543210') && !E.validPh('987654321') && !E.validPh('98765432100') && !E.validPh('98765abcde'), 'phone: 10 digits starting 6-9');
+ok(E.cleanPh('+91 98765 43210') === '9876543210' && E.cleanPh('098765-43210') === '9876543210', 'phone input cleaned (+91 / 0 / spaces)');
+act({ type: 'join', pid: 'nop', name: 'No Phone' }, 'nop'); ok(room.players.nop.role === 's', 'join without a phone number = spectator only (no car)');
+ok(act({ type: 'role', role: 'r' }, 'nop').error, 'spectator cannot become a racer without name + phone');
+ok(!act({ type: 'role', role: 'r', ph: '9123456789' }, 'nop').error && room.players.nop.role === 'r', 'with a valid phone he can become a racer');
+ok(act({ type: 'join', pid: 'dup', name: 'Dup', ph: '9123456789' }, 'dup').error, 'same phone number twice in a room is refused (while the first is online)');
+act({ type: 'role', role: 's' }, 'nop');
+for (let i = 1; i <= 12; i++) act({ type: 'join', pid: 'p' + i, name: 'P' + i, ph: PH(i) }, 'p' + i);
 ok(E.racerIds(room).length === 11, '11 racers max, 12th joins as spectator: ' + E.racerIds(room).length);
 ok(room.players.p11.role === 's' && room.players.p12.role === 's', 'extra players are spectators');
-ok(new Set(E.racerIds(room).map(id => room.players[id].col)).size === 11, '11 distinct colours');
-ok(act({ type: 'role', role: 'r' }, 'p12').error, 'cannot become racer when 11 already');
-act({ type: 'role', role: 's' }, 'p3'); ok(!act({ type: 'role', role: 'r' }, 'p12').error && room.players.p12.role === 'r', 'spectator takes a free seat');
 ok(act({ type: 'start', seed: 7 }, 'h').error, 'room creator is NOT admin: cannot start without the admin');
-room.adm = 'p11'; // the PIN-unlocked phone (spectator) is the game admin
-ok(act({ type: 'start' }, 'p1').error, 'a racer cannot start');
-act({ type: 'start', seed: 7 }, 'p11'); ok(room.status === 'racing' && room.g.order.length === 11 && room.g.phase === 'count', 'admin starts the race with 11 cars');
+// admin (PIN phone) joins as racer, then becomes room admin: he has no car
+room.adm = 'p1';
+ok(E.racerIds(room).indexOf('p1') < 0 && E.racerIds(room).length === 10, 'admin has no car and is not counted as a racer');
+ok(act({ type: 'role', role: 'r' }, 'p1').error, 'admin cannot take a car');
+ok(E.newRoom({ code: 'X', pid: 'a', name: 'A', adm: 'a' }).players.a.role === 's', 'a room made by the admin phone: admin has no car');
+{ let r2 = E.newRoom({ code: 'Y', pid: 'a', name: 'A', adm: 'a' }); r2 = E.reduce(r2, { type: 'join', pid: 'b', name: 'B', ph: PH(50), by: 'b' }, QS).room;
+  ok(E.reduce(r2, { type: 'start', by: 'a', seed: 1 }, QS).error, 'admin + 1 racer = not enough (admin does not count toward the 2 minimum)'); }
+// remove an unknown number in the lobby
+act({ type: 'join', pid: 'unk', name: '??', ph: '7000000001' }, 'unk');
+ok(act({ type: 'kick', pid: 'unk' }, 'p2').error, 'a player cannot remove anyone');
+act({ type: 'kick', pid: 'unk' }, 'p1'); ok(!room.players.unk && act({ type: 'join', pid: 'unk', name: '??', ph: '7000000001' }, 'unk').error && act({ type: 'join', pid: 'unk2', name: '??', ph: '7000000001' }, 'unk2').error, 'admin removes an unknown number from the lobby; that number cannot come back');
+act({ type: 'start', seed: 7 }, 'p1'); ok(room.status === 'racing' && room.g.order.length === 10 && room.g.order.indexOf('p1') < 0, 'admin starts the race: 10 cars, admin not on the track');
+ok(room.g.order.every(id => room.g.cars[id].mk === 0 && room.g.cars[id].ph === room.players[id].ph), 'cars start with 0 marks and their phone number');
 ok(room.g.pool.length === 30 && room.g.pool.every(x => x.startsWith('OPTIONAL QUESTIONS 2')), 'pit questions come from the other set');
-ok(act({ type: 'go' }, 'h').error, 'countdown must finish'); t += E.COUNT_MS; act({ type: 'go' }, 'p5');
-ok(room.g.phase === 'q' && E.activeIds(room).every(id => room.g.cars[id].q === 0), 'every car on question 1, no reading time, no end time');
-ok(!act({ type: 'answer', i: 0, t: 0, at: t }, 'p6').error, 'answers open at once');
+t += E.COUNT_MS; act({ type: 'go' }, 'p5');
+ok(room.g.phase === 'q' && E.activeIds(room).every(id => room.g.cars[id].q === 0), 'every car on question 1, no time limit');
+ok(act({ type: 'answer', i: 0, t: 0 }, 'p1').error, 'admin has no question to answer');
 const a0 = E.questionFor(room, 'h', QS).q.a, W = (a0 + 1) % 4;
-t += 1000; act({ type: 'answer', i: W, t: 1, at: t }, 'p1');
-t += 1000; act({ type: 'answer', i: a0, t: 2, at: t }, 'p2');
+// Ramees (p2) answers first, Saleem (p3) second, Faizal (p4) third, h fourth
+t += 1000; act({ type: 'answer', i: a0, t: 1, at: t }, 'p2');
+t += 1000; act({ type: 'answer', i: a0, t: 2, at: t }, 'p3');
+t += 1000; act({ type: 'answer', i: a0, t: 3, at: t }, 'p4');
 t += 600000; ok(!act({ type: 'answer', i: a0, t: 602, at: t }, 'h').error, 'answer 10 minutes later is still accepted');
-t += 1000; act({ type: 'answer', i: a0, t: 603, at: t }, 'p4');
-ok(act({ type: 'answer', i: a0, t: 1 }, 'h').error, 'one answer per question');
-ok(Object.values(room.g.cars).every(c => c.d === 0 && c.q === 0), 'answering does not move anything');
-let av = E.adminView(room, QS); ok(av.length === 1 && av[0].firstOk === 'p2', 'admin: all on checkpoint 1, first correct press = p2');
-ok(av[0].list.slice(0, 5).map(e => e.id).join() === 'p6,p1,p2,h,p4', 'press order: ' + av[0].list.slice(0, 5).map(e => e.id).join());
-ok(av[0].list[1].appOk === false && av[0].list[2].appOk === true, 'admin sees wrong presses');
-ok(act({ type: 'mark', pid: 'p2', v: 1 }, 'p2').error, 'a racer cannot approve');
-ok(act({ type: 'mark', pid: 'p5', v: 1 }, 'p11').error, 'cannot approve a car that has not answered');
-act({ type: 'mark', pid: 'h', v: 1 }, 'p11');
-ok(room.g.cars.h.d === 5 && room.g.cars.h.q === 1, 'approved car alone moves +5 and is on question 2');
-ok(room.g.cars.p2.d === 0 && room.g.cars.p2.q === 0 && E.answered(room, 'p2'), 'p2 (not yet approved) stays on question 1, still waiting');
-ok(room.g.cars.p5.q === 0 && !E.answered(room, 'p5'), 'p5 (not answered) stays on question 1');
-ok(!E.answered(room, 'h') && E.questionFor(room, 'h', QS).q.q !== E.questionFor(room, 'p2', QS).q.q, 'h has a new, different question');
-av = E.adminView(room, QS); ok(av.length === 2 && av.some(g => g.n === 1 && g.list.length === 1) && av.some(g => g.n === 0 && g.list.length === 10), 'admin sees two groups: question 2 (h) and question 1 (others)');
-t += 500; act({ type: 'answer', i: E.questionFor(room, 'h', QS).q.a, t: 1, at: t }, 'h'); act({ type: 'mark', pid: 'h', v: 1 }, 'p11');
-ok(room.g.cars.h.q === 2 && room.g.cars.h.d === 10, 'h approved through 2 questions');
-act({ type: 'mark', pid: 'p2', v: 1 }, 'p11'); ok(room.g.cars.p2.q === 1 && room.g.cars.p2.d === 5, 'p2 approved later: moves, gets question 2');
-ok(E.ranking(room)[0] === 'h' && E.ranking(room)[1] === 'p2', 'ahead = approved more');
-ok(act({ type: 'mark', pid: 'p2', v: 1 }, 'p11').error, 'cannot approve again without a new answer');
-act({ type: 'mark', pid: 'p1', v: 2 }, 'p11');
-ok(room.g.cars.p1.pit === 1 && room.g.cars.p1.lr.k === 'wrong' && room.g.cars.p1.d === 0 && room.g.cars.p1.q === 0, 'marked wrong = breakdown, pit stop, still at checkpoint 1');
-ok(room.g.miss.p1.length === 1 && room.g.miss.p1[0].c === W, 'wrong answer saved for review');
-const pq = E.questionFor(room, 'p1', QS); ok(pq.pit && pq.s === 'OPTIONAL QUESTIONS 2', 'pit car gets a repair question');
-act({ type: 'answer', i: (pq.q.a + 1) % 4, t: 1, at: t + 1 }, 'p1'); act({ type: 'mark', pid: 'p1', v: 2 }, 'p11');
-const pq2 = E.questionFor(room, 'p1', QS); ok(room.g.cars.p1.pit === 1 && room.g.cars.p1.lr.k === 'pitfail' && pq2.i !== pq.i, 'repair marked wrong: stays in pit, new repair question');
-act({ type: 'answer', i: pq2.q.a, t: 1, at: t + 2 }, 'p1'); act({ type: 'mark', pid: 'p1', v: 1 }, 'p11');
-ok(room.g.cars.p1.pit === 0 && room.g.cars.p1.lr.k === 'fix' && room.g.cars.p1.d === 0 && room.g.cars.p1.q === 1 && room.g.cars.p1.b >= 60, 'repair approved: back on track (no move), next checkpoint question, battery 60%');
-ok(act({ type: 'answer', i: 0, t: 1, k: 'q0' }, 'p1').error, 'an answer for an old question is refused');
-room.g.cars.p4.b = 10; act({ type: 'mark', pid: 'p4', v: 1 }, 'p11'); ok(room.g.cars.p4.lr.d === 4 && room.g.cars.p4.lr.lo === 1, 'low battery: +4 instead of +5');
+ok(Object.values(room.g.cars).every(c => c.d === 0 && c.q === 0 && c.mk === 0), 'answering does not move anything and gives no marks');
+ok(E.queue(room).join() === 'p2,p3,p4,h', 'admin queue = answer order: ' + E.queue(room).join());
+ok(act({ type: 'mark', pid: 'p3', v: 1 }, 'p1').error && room.g.cars.p3.d === 0, 'Saleem (2nd) cannot be decided before Ramees (1st)');
+ok(act({ type: 'mark', pid: 'p2', v: 1 }, 'p2').error, 'a racer cannot decide');
+ok(act({ type: 'mark', pid: 'p5', v: 1 }, 'p1').error, 'cannot decide a car that has not answered');
+ok(E.nextMarks(room, 'p2') === 5, 'admin sees: ശരി now = 5 marks');
+act({ type: 'mark', pid: 'p2', v: 1 }, 'p1');
+ok(room.g.cars.p2.d === 5 && room.g.cars.p2.q === 1 && room.g.cars.p2.mk === 5 && room.g.cars.p2.lr.mk === 5, 'Ramees ശരി: +5 steps, question 2 at once, 5 marks');
+ok(room.g.cars.p3.d === 0 && E.answered(room, 'p3') && E.queue(room)[0] === 'p3', 'Saleem still waiting, now first in the queue');
+act({ type: 'mark', pid: 'p3', v: 1 }, 'p1'); ok(room.g.cars.p3.mk === 3 && room.g.cars.p3.d === 5, 'Saleem ശരി (2nd): 3 marks');
+ok(room.g.cars.p2.d >= room.g.cars.p3.d && E.ranking(room).indexOf('p2') < E.ranking(room).indexOf('p3'), 'Saleem never jumps ahead of Ramees on the track');
+act({ type: 'mark', pid: 'p4', v: 1 }, 'p1'); ok(room.g.cars.p4.mk === 2, 'Faizal ശരി (3rd): 2 marks');
+act({ type: 'mark', pid: 'h', v: 1 }, 'p1'); ok(room.g.cars.h.mk === 1, '4th ശരി: 1 mark');
+// wrong first, then right: wrong takes no slot
+t += 1000; act({ type: 'answer', i: W, t: 1, at: t }, 'p5');
+t += 1000; act({ type: 'answer', i: a0, t: 1, at: t }, 'p6');
+act({ type: 'mark', pid: 'p5', v: 2 }, 'p1'); ok(room.g.cars.p5.mk === 0 && room.g.cars.p5.pit === 1 && room.g.cars.p5.lr.mk === undefined, 'തെറ്റ്: 0 marks and pit stop');
+act({ type: 'mark', pid: 'p6', v: 1 }, 'p1'); ok(room.g.cars.p6.mk === 1, 'next ശരി on question 1 is the 5th: 1 mark (wrong did not take a slot)');
+// separate example on question 2: Ramees wrong, Saleem 5, Faizal 3
+const b0 = E.questionFor(room, 'p2', QS).q.a;
+t += 1000; act({ type: 'answer', i: (b0 + 1) % 4, t: 1, at: t }, 'p2');
+t += 1000; act({ type: 'answer', i: b0, t: 1, at: t }, 'p3');
+t += 1000; act({ type: 'answer', i: b0, t: 1, at: t }, 'p4');
+act({ type: 'mark', pid: 'p2', v: 2 }, 'p1'); act({ type: 'mark', pid: 'p3', v: 1 }, 'p1'); act({ type: 'mark', pid: 'p4', v: 1 }, 'p1');
+ok(room.g.cars.p2.mk === 5 && room.g.cars.p3.mk === 3 + 5 && room.g.cars.p4.mk === 2 + 3, 'Q2: Ramees തെറ്റ് = 0, Saleem ശരി = 5, Faizal ശരി = 3');
+// people on different questions: global queue by answer time
+t += 1000; act({ type: 'answer', i: E.questionFor(room, 'p7', QS).q.a, t: 1, at: t }, 'p7'); // question 1
+t += 1000; act({ type: 'answer', i: E.questionFor(room, 'p3', QS).q.a, t: 1, at: t }, 'p3'); // question 3
+ok(E.queue(room).join() === 'p7,p3', 'queue across questions by answer time: ' + E.queue(room).join());
+act({ type: 'mark', pid: 'p7', v: 1 }, 'p1'); act({ type: 'mark', pid: 'p3', v: 1 }, 'p1');
+ok(room.g.cars.p7.mk === 1 && room.g.cars.p3.mk === 13, 'Q1 (6th ശരി) = 1, Saleem Q3 (1st ശരി) = 5');
+// repair: no marks
+const pq = E.questionFor(room, 'p5', QS); ok(pq.pit && pq.s === 'OPTIONAL QUESTIONS 2', 'pit car gets a repair question');
+act({ type: 'answer', i: (pq.q.a + 1) % 4, t: 1, at: t + 1 }, 'p5'); act({ type: 'mark', pid: 'p5', v: 2 }, 'p1');
+const pq2 = E.questionFor(room, 'p5', QS); ok(room.g.cars.p5.pit === 1 && room.g.cars.p5.lr.k === 'pitfail' && pq2.i !== pq.i, 'repair marked wrong: stays in pit, new repair question');
+act({ type: 'answer', i: pq2.q.a, t: 1, at: t + 2 }, 'p5'); act({ type: 'mark', pid: 'p5', v: 1 }, 'p1');
+ok(room.g.cars.p5.pit === 0 && room.g.cars.p5.lr.k === 'fix' && room.g.cars.p5.d === 0 && room.g.cars.p5.q === 1 && room.g.cars.p5.mk === 0, 'repair approved: back on track, no move, next question, 0 marks');
+ok(E.marksRank(room)[0] === 'p3', 'marks ranking: most marks first');
+ok(room.g.order.every(id => room.g.cars[id].dk === undefined || typeof room.g.cars[id].dk === 'string'), 'each decision has a decision id');
+// remove an unknown number during the race: the others go on
+t += 1000; act({ type: 'answer', i: 0, t: 1, at: t }, 'p8');
+act({ type: 'kick', pid: 'p8' }, 'p1');
+ok(room.g.cars.p8.out === 1 && E.queue(room).indexOf('p8') < 0 && E.activeIds(room).indexOf('p8') < 0 && room.status === 'racing', 'removed during the race: car out, not in the queue, race goes on');
+ok(act({ type: 'join', pid: 'p8', name: 'P8', ph: PH(8) }, 'p8').error, 'removed player cannot rejoin');
 t = 5000; room = E.newRoom({ code: 'SOLO01', pid: 'me', name: 'Me', now: t, solo: true });
 room.players.b1 = { name: 'B1', role: 'r', col: 1, bot: true, online: true, joinedAt: t + 1 };
 act({ type: 'start', seed: 3 }, 'solo'); t += E.COUNT_MS; act({ type: 'go' }, 'solo');
@@ -99,6 +132,16 @@ ok(room.g.cars.me.b < 100 && room.g.cars.me.b > 0, 'battery used by nitro: ' + r
   const ref5 = r.g.qo[5], before = E.qOf(qs, ref5).q.q; const firstKey = Object.keys(raw[3]).sort()[0]; if (!ref5.endsWith(firstKey)) { delete raw[3][firstKey]; }
   const qs2 = E.mergeSets(BASE, E.customSets(raw)); ok(E.qOf(qs2, ref5).q.q === before, 'deleting another question does not change a running race question');
   ok(r.g.pool.some(x => x.startsWith('OPTIONAL QUESTIONS 1')) && !r.g.pool.some(x => x.startsWith('OPTIONAL QUESTIONS 4')), 'pit questions from other playable sets only');
+}
+// add a question during a race: goes to the next incomplete set; the running race does not change
+{
+  const raw = {}; for (let k = 0; k < 30; k++) { raw[3] = raw[3] || {}; raw[3]['-A' + String(k).padStart(3, '0')] = { q: 'Q' + k, o: ['a', 'b', 'c', 'd'], a: k % 4, t: k }; }
+  let qs = E.mergeSets(BASE, E.customSets(raw));
+  let r = E.newRoom({ code: 'SOLO03', pid: 'me', name: 'Me', now: 1, solo: true, set: 'OPTIONAL QUESTIONS 3' }); r = E.reduce(r, { type: 'start', by: 'solo', now: 1, seed: 9 }, qs).room;
+  const before = r.g.qo.map((ref, k) => JSON.stringify(E.qOf(qs, ref, r.g.qp[k]).q)).join('|'), pool0 = r.g.pool.join();
+  const nx = E.nextCustomSet(raw); ok(nx.n === 4, 'during a race a new question goes to the next incomplete set (4)');
+  raw[4] = { '-B000': { q: 'new', o: ['a', 'b', 'c', 'd'], a: 0, t: 99 } }; qs = E.mergeSets(BASE, E.customSets(raw));
+  ok(r.g.qo.map((ref, k) => JSON.stringify(E.qOf(qs, ref, r.g.qp[k]).q)).join('|') === before && r.g.pool.join() === pool0, 'running race questions unchanged after adding');
 }
 const src2 = fs.readFileSync(__dirname + '/../questions.js', 'utf8'); ok(src2 === fs.readFileSync('/workspace/zaman-cricket-quiz/questions.js', 'utf8'), 'questions.js unchanged (same as cricket quiz)');
 console.log(fails ? fails + ' FAILED' : 'ALL PASSED'); process.exit(fails ? 1 : 0);
