@@ -161,12 +161,25 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   ok((await req('PATCH', '', add(50, 1))).ok === false, 'standing: cannot add more than the race marks');
   ok((await req('PATCH', '', add(5, 1))).ok, 'standing: admin adds the finished race marks (winner removed from the room still counts)');
   ok((await req('PATCH', '', { [SP + '/p/9000000033']: { n: 'A', m: 10, c: 2, lc: 'ABC234', lp: 'p1', lt: now } })).ok === false, 'standing: the same race cannot be added twice');
+  // v4.1: several games in ONE room («▶ അടുത്ത കളി»): the old game is cleared, new cars are created, the room finishes again.
+  // No rules change needed: the same published rules accept all of it.
+  ok((await req('PATCH', '', { 'rallyRooms/ABC234/status': 'lobby', 'rallyRooms/ABC234/g': null, 'rallyRooms/ABC234/gm': 3 })).ok, 'next game: finished room goes back to the lobby (game cleared, game number stored)');
+  const carNG = { d: 0, q: 0, mk: 0, pit: 0, b: 100, st: 0, ok: 0, tt: 0, nit: 0, brk: 0, lane: 0, rn: 5, ph: '9000000033', qa: TS };
+  ok((await req('PATCH', '', { 'rallyRooms/ABC234/status': 'racing', 'rallyRooms/ABC234/g': { set: 'OPTIONAL QUESTIONS 3', gm: 3, order: ['p1'], cars: { p1: carNG }, phase: 'count', startAt: now + 3000, seq: 0 } })).ok, 'next game: new cars start at 0 in the same room (new field rn = 5 accepted)');
+  ok((await req('PATCH', '', { 'rallyRooms/ABC234/g/cars/p1/mk': 40, 'rallyRooms/ABC234/g/cars/p1/d': 40 })).ok === false, 'next game: marks still cannot be changed without an admin decision');
+  await req('PATCH', '', { 'rallyRooms/ABC234/g/cars/p1/mk': 3, 'rallyRooms/ABC234/g/cars/p1/d': 3, 'rallyRooms/ABC234/status': 'finished' }, true); // (owner = what the admin decisions did)
+  const add2 = (m, c, extra) => Object.assign({ [SP + '/g/ABC234_2']: { t: now, gm: 3 }, [SP + '/p/9000000033']: { n: 'A', m, c, lc: 'ABC234', lp: 'p1', lt: now } }, extra || {});
+  ok((await req('PATCH', '', add2(8, 2))).ok === false, 'standing, game 2 of the same room: the strict once-per-room check alone refuses it (so the app adds the admin proof)');
+  ok((await req('PATCH', '', add2(8, 2, { 'rallyProof/pin': { k: bad, t: TS } }))).ok === false, 'standing, game 2: wrong PIN proof refused');
+  ok((await req('PATCH', '', add2(8, 2, { 'rallyProof/pin': { k: good, t: TS } }))).ok, 'standing, game 2: accepted with the admin PIN proof');
+  ok((await req('GET', SP + '/p/9000000033')).v.m === 8, 'standing = game 1 (5) + game 2 (3)');
+  ok((await req('PUT', 'rallyCards/' + good + '/k2', { t: TS, code: 'ABC234', set: 'OPTIONAL QUESTIONS 3', gm: 3, rows: [{ p: 1, n: 'A', m: 3 }] })).ok && (await req('GET', 'rallyCards/' + good)).v.k2.gm === 3, 'score card with set + game saved (same room code again)');
   // change PIN: standing, makers and score cards move to the new PIN
   const nw = H('new-pin-456');
   const stv = (await req('GET', SP)).v, mkv = (await req('GET', 'rallyMk/' + good)).v, cdv = (await req('GET', 'rallyCards/' + good)).v;
   ok((await req('PATCH', '', { 'rallyAdmin/h': nw, 'rallyProof/pin': { k: bad, t: TS } })).ok === false, 'change PIN needs the old PIN');
   ok((await req('PATCH', '', { 'rallyAdmin/h': nw, 'rallyProof/pin': { k: good, t: TS }, ['rallyStand/' + nw]: stv, [SP]: null, ['rallyMk/' + nw]: mkv, ['rallyMk/' + good]: null, ['rallyCards/' + nw]: cdv, ['rallyCards/' + good]: null })).ok, 'change PIN: standing, makers and score cards move to the new PIN');
-  ok((await req('GET', 'rallyStand/' + nw)).v.p['9000000033'].m === 5 && (await req('GET', 'rallyMk/' + nw)).v[M2].n === 'Saleem' && (await req('GET', 'rallyCards/' + nw)).v.k1.code === 'ABC234', 'all kept after PIN change');
+  ok((await req('GET', 'rallyStand/' + nw)).v.p['9000000033'].m === 8 && (await req('GET', 'rallyMk/' + nw)).v[M2].n === 'Saleem' && (await req('GET', 'rallyCards/' + nw)).v.k1.code === 'ABC234', 'all kept after PIN change');
   ok((await req('PATCH', '', { ['rallyMProof/m' + M2 + '_login']: { k: mh3, p: M2, t: TS } })).ok, 'makers keep working after an admin PIN change');
   ok((await req('PUT', 'rallyProof/u1', { k: good, t: TS })).ok === false && (await req('PUT', 'rallyProof/u1', { k: nw, t: TS })).ok, 'old PIN stops working, new PIN works');
   // cricket paths unchanged

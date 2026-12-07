@@ -97,8 +97,8 @@ const TS = { '.sv': 'timestamp' };
   ok(await R.evaluate(() => ZRR.S.ref.child('g/cars/' + ZRR.S.me + '/mk').set(50).then(() => 'w', () => 'denied')) === 'denied', 'a player cannot give himself marks');
   ok(await R.evaluate(() => ZRR.S.ref.child('g/cars/' + ZRR.S.me + '/win').set(1).then(() => 'w', () => 'denied')) === 'denied', 'a player cannot give himself a place');
   // test shortcut (emulator owner write): both cars on their last question
-  await H.rest('PATCH', 'rallyRooms/' + code + '/g/cars/' + rid, { q: 29, d: 60, mk: 60 }, true);
-  await H.rest('PATCH', 'rallyRooms/' + code + '/g/cars/' + sid, { q: 29, d: 40, mk: 40, pit: 0, qa: TS }, true);
+  await H.rest('PATCH', 'rallyRooms/' + code + '/g/cars/' + rid, { q: 4, d: 60, mk: 60 }, true);
+  await H.rest('PATCH', 'rallyRooms/' + code + '/g/cars/' + sid, { q: 4, d: 40, mk: 40, pit: 0, qa: TS }, true);
   await H.rest('PATCH', 'rallyRooms/' + code + '/g/cars/' + rid, { qa: TS }, true);
   await R.waitForTimeout(3500);
   await R.click(`[data-act=ans][data-i="${await H.correct(R)}"]`); await Sa.click(`[data-act=ans][data-i="${await H.correct(Sa)}"]`);
@@ -106,9 +106,9 @@ const TS = { '.sv': 'timestamp' };
   await A.click(`[data-act=mark][data-id="${rid}"][data-v="1"]`); await A.waitForTimeout(700);
   await A.click(`[data-act=mark][data-id="${sid}"][data-v="1"]`); await A.waitForTimeout(1000);
   const cs = await A.evaluate(([a, b]) => [ZRR.S.room.g.cars[a], ZRR.S.room.g.cars[b]], [rid, sid]);
-  ok(cs.every(x => x.q === 30 && x.mk === x.d) && (await A.evaluate(() => ZRR.S.room.status)) === 'racing', 'both did 30 questions: complete, race still on (no finish line)');
+  ok(cs.every(x => x.q === 5 && x.mk === x.d) && (await A.evaluate(() => ZRR.S.room.status)) === 'racing', 'both did their 5 questions: complete, race still on (no finish line)');
   const nw = (await A.$$('#adm [data-act=win]')).length, rp = await R.textContent('#panel');
-  ok(nw === 2 && /30 ചോദ്യവും കഴിഞ്ഞു/.test(rp), 'admin sees «🏆 വിജയി – റൂമിൽ നിന്ന് നീക്കുക» for both; player waits for the place: ' + nw + ' ' + rp.slice(0, 80));
+  ok(nw === 2 && /5 ചോദ്യവും കഴിഞ്ഞു/.test(rp), 'admin sees «🏆 വിജയി – റൂമിൽ നിന്ന് നീക്കുക» for both; player waits for the place: ' + nw + ' ' + rp.slice(0, 80));
   await A.evaluate(() => document.querySelector('.donebox').scrollIntoView()); await H.hideToast(A); await A.screenshot({ path: H.SH + 'v4-05-admin-winner-buttons.png' });
   // Saleem pressed first = place 1 (press order, even with fewer marks)
   A.once('dialog', d => d.accept()); await A.click(`[data-act=win][data-id="${sid}"]`); await A.waitForTimeout(1500);

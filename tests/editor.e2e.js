@@ -38,18 +38,19 @@ const H = require('./_h'); const { ok } = H; const FX = __dirname + '/fixtures/'
   for (let i = 0; i < 40; i++) { const v = (await H.rest('GET', 'rallyQ/3')).v || {}; if (Object.values(v).every(x => x.sl != null)) break; await p.waitForTimeout(250); }
   const q3v = (await H.rest('GET', 'rallyQ/3')).v, s3 = (await H.rest('GET', 'rallySlot/3')).v || {};
   ok(Object.keys(q3v).length === 29 && Object.values(q3v).every(x => x.sl != null) && Object.keys(s3).length === 29 && Object.entries(q3v).every(([id, x]) => s3[x.sl] === id), 'old questions migrated: all 29 kept and each got its own slot');
-  ok(/29\/30 · ഉടൻ വരുന്നു/.test(await p.textContent('#editor')), 'set 3 shows 29/30 ഉടൻ വരുന്നു');
+  ok(/29\/30 · ✓ 5\/6 കളി തയ്യാർ/.test(await p.textContent('#editor')), 'set 3 shows 29/30 · 5/6 games ready');
   ok(/OPTIONAL QUESTIONS 3<\/b> \(30\/30\)/.test(await p.innerHTML('#editor')), 'next question goes to set 3 as number 30');
   await H.shot(p, 'v4-ed-12-set3-29-of-30.png');
   // home picker: set 3 not playable yet
   const q3 = await H.phone(b); await q3.goto(H.BASE); await q3.waitForTimeout(1500);
-  ok(!(await q3.$('[data-set="OPTIONAL QUESTIONS 3"]')) && /OPTIONAL QUESTIONS 3 · ഉടൻ വരുന്നു \(29\/30\)/.test(await q3.textContent('#home')), 'another phone: set 3 «ഉടൻ വരുന്നു (29/30)»');
+  await q3.click('[data-act=homeSet][data-set="OPTIONAL QUESTIONS 3"]'); await q3.waitForTimeout(300);
+  ok((await q3.$$('#home .gmbtn:not(.off)')).length === 5 && (await q3.$$('#home .gmbtn.off')).length === 1 && /4\/5/.test(await q3.textContent('#home .gmbtn.off')), 'another phone: set 3 with 29 questions: games 1-5 can be chosen, game 6 (4/5) greyed');
   // 30th with an image via the app
   await p.setInputFiles('#edFile', FX + 'diode.jpg'); await p.waitForSelector('#edPrev');
   await p.fill('#edQ', 'ഈ ചിഹ്നം ഏത് കമ്പോണന്റിന്റേതാണ്?'); for (const [k2, v] of ['ഡയോഡ്', 'റെസിസ്റ്റർ', 'കോയിൽ', 'ഫ്യൂസ്'].entries()) await p.fill('#edO' + k2, v); await p.check('input[name=edA][value="0"]');
   await p.click('[data-act=edSave]'); await p.waitForFunction(() => Object.keys(ZRR.S.cq[3] || {}).length === 30, null, { timeout: 8000 });
   await p.waitForTimeout(400);
-  ok(/30\/30 · ✓ കളിക്കാം/.test(await p.textContent('#editor')), 'set 3 full: 30/30 ✓ കളിക്കാം');
+  ok(/30\/30 · ✓ 6\/6 കളി തയ്യാർ/.test(await p.textContent('#editor')), 'set 3 full: 30/30, 6/6 games ready');
   ok(/OPTIONAL QUESTIONS 4<\/b> \(1\/30\)/.test(await p.innerHTML('#editor')), 'the next question goes to set 4 automatically');
   await H.shot(p, 'v4-ed-13-set3-playable-set4-next.png');
   // add one to set 4
@@ -69,7 +70,7 @@ const H = require('./_h'); const { ok } = H; const FX = __dirname + '/fixtures/'
   // the other phone sees set 3 playable and the image
   await q3.waitForTimeout(800); await q3.reload(); await q3.waitForTimeout(1500);
   ok(!!(await q3.$('[data-set="OPTIONAL QUESTIONS 3"]')), 'another phone: set 3 playable');
-  await q3.click('[data-set="OPTIONAL QUESTIONS 3"]'); await q3.fill('#nameIn', 'സിയാദ്'); await q3.selectOption('#soloBots', '2'); await q3.click('[data-act=solo]');
+  await q3.click('[data-set="OPTIONAL QUESTIONS 3"]'); await q3.waitForTimeout(300); ok((await q3.$$('#home .gmbtn.off')).length === 0, 'another phone: all 6 games of set 3 can be chosen'); await q3.fill('#nameIn', 'സിയാദ്'); await q3.selectOption('#soloBots', '2'); await q3.click('[data-act=solo]');
   let found = false;
   for (let r = 0; r < 8 && !found; r++) {
     await H.until(q3, s => s.phase === 'q' && s.car && s.car.q === r, 12000);

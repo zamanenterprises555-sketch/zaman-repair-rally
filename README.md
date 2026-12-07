@@ -5,6 +5,19 @@ It's free to host and run: GitHub Pages for the site and the free Firebase Spark
 
 **Live:** https://zamanenterprises555-sketch.github.io/zaman-repair-rally/
 
+## v4.1 · കളി = 5 ചോദ്യം (ലളിതമായി)
+- ഓരോ സെറ്റിലും 30 ചോദ്യം = **6 കളി**, ഓരോ കളിയിലും **5 ചോദ്യം**: കളി 1 = ചോദ്യം 1-5, കളി 2 = 6-10 … കളി 6 = 26-30 (കസ്റ്റം സെറ്റിൽ സ്ലോട്ട് നമ്പർ അനുസരിച്ച്; OPTIONAL QUESTIONS 1, 2 ഉം).
+- റൂം / സോളോ തുടങ്ങുമ്പോൾ ആദ്യം **സെറ്റ്**, പിന്നെ **കളി 1-6**. 5 ചോദ്യം തികയാത്ത കളി ചാരനിറം, തിരഞ്ഞെടുക്കാൻ പറ്റില്ല. സെറ്റിന് 30 തികയണമെന്നില്ല.
+- കളിക്കാരൻ 5 ചോദ്യം കഴിഞ്ഞാൽ പൂർത്തിയായി. മറ്റെല്ലാം പഴയതുപോലെ (🏆 വിജയി ബട്ടൺ, സ്കോർ കാർഡ് (ഇപ്പോൾ സെറ്റ് + കളി നമ്പർ), സമയം, മാർക്ക് = ചുവട്, സ്റ്റാൻഡിംഗ്).
+- **▶ അടുത്ത കളി:** കളി കഴിഞ്ഞാൽ അഡ്മിൻ ഇത് അമർത്തും → അതേ റൂമിൽ, അതേ കോഡ്, ലോബി അതേ സെറ്റിലെ അടുത്ത കളിയിൽ തുറക്കും (വേണമെങ്കിൽ സെറ്റ് / കളി മാറ്റാം). 🏆 കിട്ടി പുറത്തായ കളിക്കാരുടെ ഫോൺ തനിയെ തിരികെ വരും (കോഡ് വീണ്ടും അടിക്കേണ്ട). കളി തുടങ്ങേണ്ടത് അഡ്മിൻ.
+
+### v4.1 technical notes
+- Game g = positions 5(g-1)…5g-1 (custom set: `rallyQ/{set}/{id}/sl`, old questions without `sl` get the same free positions in id order; built-in sets: array position). Playable = all 5 present and multiple choice (`Engine.gamePlayable`). A race stores `g.gm`, `g.set`, and each car `rn = 5` (cars made before v4.1 have no `rn` and keep 30). Room field `gm` = chosen game.
+- Repair (pit) questions come from complete games of the other sets (else other games of the set, else the game itself), max 60 stored.
+- Next game = `reset` action (finished → lobby, `g` cleared, `gm` = next playable game of the set or the admin's choice). Winners' phones keep their room listener and send `join` when the room is back in the lobby.
+- Score card: `rallyCards/{hash}/{key} = {t, code, set, gm, rows}`. Standing is added once per game (`rallyStand/{hash}/g/{CODE}_{startAt}` is the guard).
+- **No Firebase rules change** (`database.rules.json` is identical to v4.0.0). The old once-per-room standing check cannot allow a 2nd game of one room, so for the standing the admin app adds the same admin PIN proof (`rallyProof/pin`) that the PIN change uses; only a phone that knows the admin PIN hash can do that. Tested in `tests/rules.test.js` and `tests/games.e2e.js`.
+
 ## കളിയുടെ നിയമം (v4.0.0) · ലളിതമായി
 - 🛡️ **അഡ്മിൻ (അൻവർ) കളിക്കില്ല, അഡ്മിന് കാർ ഇല്ല.** അഡ്മിൻ റൂം തുറക്കും, റേസ് തുടങ്ങും, ഉത്തരങ്ങൾക്ക് തീരുമാനം കൊടുക്കും.
 - റൂമിൽ റേസറാകാൻ **പേരും 10 അക്ക മൊബൈൽ നമ്പറും** വേണം (OTP ഇല്ല). ഇതേ നമ്പർ = ഇതേ ആൾ.
@@ -17,7 +30,7 @@ It's free to host and run: GitHub Pages for the site and the free Firebase Spark
 ## Game rules (v4.0.0)
 - Multiplayer room with a 6-character code. **2 to 11 racers** (the admin is not counted); anyone else joins as a spectator. Racers need a name and a 10-digit Indian mobile number (starts 6-9, no OTP).
 - **The room admin (PIN phone) has no car.** Opens/claims the room, starts, decides answers, removes players, presses the winner button.
-- A race is **30 questions** (3 laps × 10), shuffled per race. **No answer timer for players.**
+- (v4.1: a race is one **game of 5 questions** of a set; below was written for 30.) A race was **30 questions** (3 laps × 10), shuffled per race. **No answer timer for players.**
 - **Admin queue, one person at a time,** earliest press first, across question numbers. Two admin phones: the first tap stands.
 - **Verify window (server time):** T = question shown (`qa`) → answer pressed (`at`). The admin gets the same T from the press, shown as a countdown for the head of the queue and for everyone waiting. When T runs out the admin's app sends the car to the pit automatically (only while the admin's app is open); a late «ശരി» is refused by the Firebase rules (2 s network grace). A very fast answer gives a very short window.
 - **One score: marks = steps.** Per checkpoint question, among those marked ശരി in press order: 1st 5, 2nd 3, 3rd 2, then 1. Wrong = 0, repair = 0. Nitro (3 straight correct) +3, low battery (< 20 %) −1 (minimum 1) — both change marks and steps equally. Standings use the same number.
@@ -52,7 +65,7 @@ It's free to host and run: GitHub Pages for the site and the free Firebase Spark
 | `app.js` | UI (race bar, leaderboard, speedometer), rooms, chat, speech, Web Audio engine sounds, solo computer cars |
 | `database.rules.json` | Merged Firebase rules: cricket `rooms`/`chat` unchanged, plus `rallyRooms`/`rallyChat` |
 | `sw.js`, `manifest.json` | PWA (network-first, works offline after the first visit) |
-| `tests/` | `engine.test.js` (node), `rules.test.js` (Firebase emulator), plus `solo.e2e.js`, `editor.e2e.js`, `multi.e2e.js`, `eleven.e2e.js` (Playwright, 390×844, emulator) |
+| `tests/` | `engine.test.js` (node), `rules.test.js` (Firebase emulator), plus `solo.e2e.js`, `editor.e2e.js`, `multi.e2e.js`, `eleven.e2e.js`, `games.e2e.js` (Playwright, 390×844, emulator) |
 
 ## Firebase
 Data lives under `rallyRooms/{CODE}`, `rallyChat/{CODE}`, `rallyQ/`, `rallyImg/`, `rallyAdmin/`, `rallyProof/`, `rallyStand/`, separate from the cricket quiz's `rooms/` and `chat/` (whose rules are unchanged). Rooms are version 6 (`v: 6`); older app rooms are refused.

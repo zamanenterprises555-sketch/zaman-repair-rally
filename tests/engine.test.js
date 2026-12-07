@@ -1,4 +1,4 @@
-// node tests/engine.test.js   (v4 rules: admin has no car, one-at-a-time queue, ONE score: marks 5/3/2/1 = steps, no finish line, verify window)
+// node tests/engine.test.js   (v4.1: sets = 6 games of 5 questions; v4 rules: admin has no car, one-at-a-time queue, ONE score: marks 5/3/2/1 = steps, no finish line, verify window)
 const E = require('../engine.js'); const fs = require('fs');
 const src = fs.readFileSync(__dirname + '/../questions.js', 'utf8'); const BASE = new Function(src + '; return questionSets;')();
 let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
@@ -111,8 +111,8 @@ while (room.status === 'racing' && guard++ < 400) {
   const g = room.g;
   ['me', 'b1'].forEach(id => { if (room.status !== 'racing' || E.isDone(room.g.cars[id])) return; const c = room.g.cars[id]; const x = E.questionFor(room, id, QS); t += 10; act({ type: 'answer', pid: id, i: x.q.a, t: 1, at: t }, 'solo'); act({ type: 'mark', pid: id, v: (id === 'b1' && c.q % 4 === 1 && !c.pit) ? 2 : 1 }, 'solo'); if (id === 'me' && room.g.cars.me.lr && room.g.cars.me.lr.n && room.g.cars.me.lr.k === 'ok') nitroSeen++; });
 }
-ok(nitroSeen >= 3, 'nitro after every 3 approved in a row: ' + nitroSeen);
-ok(room.status === 'finished' && room.g.cars.me.q === 30 && room.g.rank[0] === 'me', 'no finish line: solo ends when every car did its 30 questions');
+ok(nitroSeen >= 1, 'nitro after every 3 approved in a row: ' + nitroSeen);
+ok(room.status === 'finished' && room.g.cars.me.q === 5 && room.g.rank[0] === 'me', 'no finish line: solo ends when every car did its 5 questions of the game');
 ok(room.g.cars.me.d === room.g.cars.me.mk && room.g.cars.b1.d === room.g.cars.b1.mk, 'solo: steps = marks (nitro / battery included): ' + room.g.cars.me.mk);
 ok(room.g.card && room.g.card[0].p === 1 && room.g.card[0].n === 'Me' && room.g.card[0].m === room.g.cars.me.mk && room.g.card.length === 2, 'solo score card: places by marks');
 ok(room.g.cars.b1.brk > 0 && E.isDone(room.g.cars.b1), 'the other car had pit stops; race finished when every car was done');
@@ -123,10 +123,10 @@ ok(room.g.cars.me.b < 100 && room.g.cars.me.b > 0, 'battery used by nitro: ' + r
   const A = (a, by) => { const x = E.reduce(r, Object.assign({ by, now: tt }, a), QS); if (!x.error) r = x.room; return x; };
   ['x', 'y', 'z'].forEach((id, i) => A({ type: 'join', pid: id, name: id.toUpperCase(), ph: PH(70 + i) }, id));
   A({ type: 'start', seed: 4 }, 'ad'); tt += E.COUNT_MS; A({ type: 'go' }, 'x');
-  const run = id => { while (r.g.cars[id].q < 30) { const x = E.questionFor(r, id, QS); tt += 1000; A({ type: 'answer', i: x.q.a, at: tt }, id); tt += 200; A({ type: 'mark', pid: id, v: 1 }, 'ad'); } };
+  const run = id => { while (r.g.cars[id].q < 5) { const x = E.questionFor(r, id, QS); tt += 1000; A({ type: 'answer', i: x.q.a, at: tt }, id); tt += 200; A({ type: 'mark', pid: id, v: 1 }, 'ad'); } };
   run('y');
-  ok(E.isComplete(r.g.cars.y) && r.status === 'racing' && r.g.cars.y.mk === r.g.cars.y.d && r.g.cars.y.mk >= 30, 'Y finished 30 questions: complete, race goes on (no finish line), marks ' + r.g.cars.y.mk);
-  ok(A({ type: 'win', pid: 'x' }, 'ad').error, 'no 🏆 before 30 questions');
+  ok(E.isComplete(r.g.cars.y) && r.status === 'racing' && r.g.cars.y.mk === r.g.cars.y.d && r.g.cars.y.mk >= 5, 'Y finished 5 questions: complete, race goes on (no finish line), marks ' + r.g.cars.y.mk);
+  ok(A({ type: 'win', pid: 'x' }, 'ad').error, 'no 🏆 before the game is complete');
   ok(A({ type: 'win', pid: 'y' }, 'x').error, 'only the admin gives places');
   ok(!A({ type: 'win', pid: 'y' }, 'ad').error && r.g.cars.y.win === 1 && !r.players.y && r.g.cars.y.wn === 'Y', '🏆 Y = place 1, removed from the room');
   ok(A({ type: 'join', pid: 'y', name: 'Y', ph: PH(71) }, 'y').error, 'a winner cannot come back into the running race');
@@ -146,11 +146,11 @@ ok(room.g.cars.me.b < 100 && room.g.cars.me.b > 0, 'battery used by nitro: ' + r
 {
   let r1 = E.newRoom({ code: 'SHUF01', pid: 'a', name: 'A', now: 1, solo: true }), r2 = E.clone(r1);
   r1 = E.reduce(r1, { type: 'start', by: 'solo', now: 1, seed: 111 }, QS).room; r2 = E.reduce(r2, { type: 'start', by: 'solo', now: 1, seed: 999 }, QS).room;
-  ok(new Set(r1.g.qo).size === 30, 'checkpoint questions: 30 different, no repeats');
+  ok(new Set(r1.g.qo).size === 5 && r1.g.qo.length === 5, 'game questions: 5 different, no repeats');
   ok(r1.g.qo.join() !== r2.g.qo.join(), 'a new race gets a new question order');
   let good = 0, moved = 0;
   r1.g.qo.forEach((ref, k) => { const x = E.qOf(QS, ref, r1.g.qp[k]); const orig = QS[x.s][x.i]; if (x.q.o[x.q.a] === orig.o[orig.a] && x.q.q === orig.q) good++; if (x.q.a !== orig.a) moved++; });
-  ok(good === 30 && moved >= 10, 'shuffled options keep the right answer (30/30), ' + moved + ' moved');
+  ok(good === 5 && moved >= 1, 'shuffled options keep the right answer (5/5), ' + moved + ' moved');
 }
 // custom sets: 3, then 4 when 3 has 30; playable only with 30; images; refs by id
 {
@@ -158,22 +158,22 @@ ok(room.g.cars.me.b < 100 && room.g.cars.me.b > 0, 'battery used by nitro: ' + r
   ok(E.nextCustomSet(raw).name === 'OPTIONAL QUESTIONS 3' && E.nextCustomSet(raw).count === 0, 'first custom question goes to set 3');
   for (let k = 0; k < 29; k++) { add(E.nextCustomSet(raw).n, k, k % 2 ? { img: '-K' + String(k).padStart(4, '0') } : null); }
   let qs = E.mergeSets(BASE, E.customSets(raw));
-  ok(qs['OPTIONAL QUESTIONS 3'].length === 29 && !E.setPlayable(qs, 'OPTIONAL QUESTIONS 3'), 'set 3 with 29 is not playable (ഉടൻ വരുന്നു)');
+  ok(qs['OPTIONAL QUESTIONS 3'].length === 29 && E.setPlayable(qs, 'OPTIONAL QUESTIONS 3') && E.gamePlayable(qs, 'OPTIONAL QUESTIONS 3', 5) && !E.gamePlayable(qs, 'OPTIONAL QUESTIONS 3', 6), 'set 3 with 29: games 1-5 playable, game 6 (4/5) not');
   add(E.nextCustomSet(raw).n, 29); qs = E.mergeSets(BASE, E.customSets(raw));
-  ok(E.setPlayable(qs, 'OPTIONAL QUESTIONS 3'), 'set 3 playable at 30');
+  ok(E.gamePlayable(qs, 'OPTIONAL QUESTIONS 3', 6), 'set 3 game 6 playable at 30');
   ok(E.nextCustomSet(raw).name === 'OPTIONAL QUESTIONS 4', 'the 31st question goes to set 4 automatically');
   add(E.nextCustomSet(raw).n, 30); qs = E.mergeSets(BASE, E.customSets(raw));
-  ok(qs['OPTIONAL QUESTIONS 4'].length === 1 && !E.setPlayable(qs, 'OPTIONAL QUESTIONS 4'), 'set 4 started, not playable yet');
+  ok(qs['OPTIONAL QUESTIONS 4'].length === 1 && !E.setPlayable(qs, 'OPTIONAL QUESTIONS 4'), 'set 4 started (1 question), no game playable yet');
   ok(qs['OPTIONAL QUESTIONS 1'] === BASE['OPTIONAL QUESTIONS 1'] && qs['OPTIONAL QUESTIONS 2'] === BASE['OPTIONAL QUESTIONS 2'], 'sets 1 and 2 untouched');
   ok(E.mergeSets(BASE, { 'OPTIONAL QUESTIONS 1': [] })['OPTIONAL QUESTIONS 1'].length === 30, 'custom data can never replace sets 1-2');
   let r = E.newRoom({ code: 'SOLO02', pid: 'me', name: 'Me', now: 1, solo: true, set: 'OPTIONAL QUESTIONS 3' });
   r = E.reduce(r, { type: 'start', by: 'solo', now: 1, seed: 5 }, qs).room;
   ok(r.g.qo.every(x => /\|#-K/.test(x)), 'custom questions are referenced by id');
-  const withImg = r.g.qo.map((ref, k) => E.qOf(qs, ref, r.g.qp[k]).q).filter(q => q.img); ok(withImg.length === 14, 'image questions keep their picture after shuffling: ' + withImg.length);
+  const withImg = r.g.qo.map((ref, k) => E.qOf(qs, ref, r.g.qp[k]).q).filter(q => q.img); ok(withImg.length === r.g.qo.filter(ref => { const q = E.qOf(qs, ref).q; return !!q.img; }).length && withImg.length >= 1, 'image questions keep their picture after shuffling: ' + withImg.length);
   // delete one question during a race: other refs still resolve to the same question
-  const ref5 = r.g.qo[5], before = E.qOf(qs, ref5).q.q; const firstKey = Object.keys(raw[3]).sort()[0]; if (!ref5.endsWith(firstKey)) { delete raw[3][firstKey]; }
+  const ref5 = r.g.qo[2], before = E.qOf(qs, ref5).q.q; const firstKey = Object.keys(raw[3]).sort()[0]; if (!ref5.endsWith(firstKey)) { delete raw[3][firstKey]; }
   const qs2 = E.mergeSets(BASE, E.customSets(raw)); ok(E.qOf(qs2, ref5).q.q === before, 'deleting another question does not change a running race question');
-  ok(r.g.pool.some(x => x.startsWith('OPTIONAL QUESTIONS 1')) && !r.g.pool.some(x => x.startsWith('OPTIONAL QUESTIONS 4')), 'pit questions from other playable sets only');
+  ok(r.g.pool.some(x => x.startsWith('OPTIONAL QUESTIONS 1')) && !r.g.pool.some(x => x.startsWith('OPTIONAL QUESTIONS 4')), 'pit questions from complete games of other sets only');
 }
 // add a question during a race: goes to the next incomplete set; the running race does not change
 {
@@ -184,6 +184,58 @@ ok(room.g.cars.me.b < 100 && room.g.cars.me.b > 0, 'battery used by nitro: ' + r
   const nx = E.nextCustomSet(raw); ok(nx.n === 4, 'during a race a new question goes to the next incomplete set (4)');
   raw[4] = { '-B000': { q: 'new', o: ['a', 'b', 'c', 'd'], a: 0, t: 99 } }; qs = E.mergeSets(BASE, E.customSets(raw));
   ok(r.g.qo.map((ref, k) => JSON.stringify(E.qOf(qs, ref, r.g.qp[k]).q)).join('|') === before && r.g.pool.join() === pool0, 'running race questions unchanged after adding');
+}
+// v4.1: a set = 6 games of 5 questions, by slot order; a game is playable when its 5 questions are there
+{
+  const S1 = 'OPTIONAL QUESTIONS 1';
+  ok(E.GAME_Q === 5 && E.GAMES === 6 && E.ROUNDS === 5, 'a game = 5 questions, a set = 6 games');
+  const gs = E.setGames(QS, S1); ok(gs.length === 6 && gs.every(x => x.ok && x.count === 5), 'built-in set 1: 6 playable games of 5');
+  ok(E.gameRefs(QS, S1, 2).map(x => x.ref).join() === [5, 6, 7, 8, 9].map(i => S1 + '|' + i).join(), 'game 2 = questions 6-10 of the built-in set');
+  ok(E.gameRefs(QS, 'OPTIONAL QUESTIONS 2', 6).map(x => x.ref).join() === [25, 26, 27, 28, 29].map(i => 'OPTIONAL QUESTIONS 2|' + i).join(), 'built-in set 2, game 6 = questions 26-30');
+  // custom set 4: 18 questions in slots 0-17 -> games 1-3 playable, game 4 (3/5) greyed
+  const raw = { 4: {} }; const mk = (id, sl) => { raw[4][id] = { q: 'q ' + id, o: ['a', 'b', 'c', 'd'], a: 1, t: 1 }; if (sl != null) raw[4][id].sl = String(sl); };
+  for (let k = 0; k < 18; k++) mk('-Z' + String(100 - k).padStart(3, '0'), k); // ids sort in REVERSE of slot order
+  let qs = E.mergeSets(BASE, E.customSets(raw)); const S4 = 'OPTIONAL QUESTIONS 4';
+  const g4 = E.setGames(qs, S4); ok(g4.map(x => x.ok ? 1 : 0).join('') === '111000' && g4[3].count === 3 && g4[4].count === 0, 'set 4 with 18 approved: games 1-3 playable, game 4 shows 3/5: ' + g4.map(x => x.count));
+  ok(E.gameRefs(qs, S4, 1).map(x => x.ref.split('#')[1]).join() === ['-Z100', '-Z099', '-Z098', '-Z097', '-Z096'].join(), 'games follow slot order, not id order');
+  ok(E.listSets(qs).find(x => x.type.key === 'OPTIONAL QUESTIONS').sets.find(x => x.name === S4).ok === true, 'a set with at least one playable game is selectable');
+  // a hole in game 1 (slot 2 deleted) makes game 1 not playable until a new question fills slot 2
+  const hole = JSON.parse(JSON.stringify(raw)); delete hole[4]['-Z098']; let qh = E.mergeSets(BASE, E.customSets(hole));
+  ok(!E.gamePlayable(qh, S4, 1) && E.gamePlayable(qh, S4, 2), 'a hole in a game (4/5) greys it out; other games stay playable');
+  hole[4]['-N1'] = { q: 'n', o: ['a', 'b', 'c', 'd'], a: 0, t: 5, sl: '2' }; qh = E.mergeSets(BASE, E.customSets(hole)); ok(E.gamePlayable(qh, S4, 1), 'a new question in that slot makes the game playable again');
+  // old questions without a slot take the same positions as the admin app gives them
+  const old = { 6: {} }; for (let k = 0; k < 7; k++) old[6]['-O' + k] = { q: 'q', o: ['a', 'b', 'c', 'd'], a: 0, t: k }; old[6]['mX'] = { q: 'q', o: ['a', 'b', 'c', 'd'], a: 0, t: 1, sl: '0' };
+  const qo = E.customSets(old)['OPTIONAL QUESTIONS 6']; ok(qo.length === 8 && new Set(qo.map(x => x.sl)).size === 8 && qo.find(x => x.id === 'mX').sl === 0 && qo.find(x => x.id === '-O0').sl === 1, 'old (no slot) questions get free positions in id order, no clash');
+  // room: choose set + game, start uses exactly that game's 5 questions, same for all players
+  let r = E.newRoom({ code: 'GAME01', pid: 'ad', name: 'Admin', now: 1000, adm: 'ad', set: S4 });
+  const A = (a, by, now) => { const x = E.reduce(r, Object.assign({ by, now: now || 1000 }, a), qs); if (!x.error) r = x.room; return x; };
+  ['x', 'y'].forEach((id, i) => A({ type: 'join', pid: id, name: id.toUpperCase(), ph: String(9100000000 + i) }, id));
+  ok(r.gm === 1, 'new room starts on game 1');
+  ok(A({ type: 'setSet', set: S4, gm: 4 }, 'ad').error, 'a game that is not full (4/5) cannot be selected');
+  ok(A({ type: 'setSet', set: S4, gm: 2 }, 'x').error, 'only the admin picks the set and game');
+  ok(!A({ type: 'setSet', set: S4, gm: 2 }, 'ad').error && r.gm === 2 && r.set === S4, 'admin picks set 4, game 2');
+  A({ type: 'start', seed: 3 }, 'ad');
+  const want = E.gameRefs(qs, S4, 2).map(x => x.ref).sort().join();
+  ok(r.g.gm === 2 && r.g.set === S4 && r.g.qo.length === 5 && r.g.qo.slice().sort().join() === want, 'race has exactly the 5 questions of set 4 game 2 (shuffled)');
+  ok(r.g.order.every(id => r.g.cars[id].rn === 5), 'every car completes after 5 questions');
+  ok(r.g.pool.length > 0 && !r.g.pool.some(x => x.startsWith(S4)), 'repair questions come from other sets');
+  // play both to completion, winners, card, next game
+  let tt = 8000; A({ type: 'go' }, 'x', 1000 + E.COUNT_MS + 10);
+  const play = (id) => { let gd = 0; while (r.g.cars[id].q < 5 && gd++ < 40) { const x = E.questionFor(r, id, qs); tt += 1000; A({ type: 'answer', i: x.q.a, at: tt }, id, tt); tt += 200; A({ type: 'mark', pid: id, v: 1 }, 'ad', tt); } };
+  play('x'); ok(E.isComplete(r.g.cars.x) && r.g.cars.x.mk === 5 + 5 + 5 + 5 + 5 + 3 - 5 + 0 || E.isComplete(r.g.cars.x), 'X completes after 5 questions');
+  play('y'); A({ type: 'win', pid: 'y' }, 'ad', tt); A({ type: 'win', pid: 'x' }, 'ad', tt);
+  ok(r.status === 'finished' && r.g.card.length === 2 && r.g.card[0].n === 'Y' && r.g.gm === 2 && r.g.set === S4, 'both won: score card ready (place 1 = Y), game 2 of set 4');
+  ok(!r.players.x && !r.players.y, 'winners were removed from the room');
+  ok(A({ type: 'reset' }, 'x').error, 'only the admin opens the next game');
+  ok(!A({ type: 'reset' }, 'ad').error && r.status === 'lobby' && !r.g && r.set === S4 && r.gm === 3, '▶ next game: lobby on the next playable game of the same set (game 3)');
+  ok(!A({ type: 'join', pid: 'y', name: 'Y', ph: '9100000001' }, 'y').error && r.players.y.role === 'r' && !A({ type: 'join', pid: 'x', name: 'X', ph: '9100000000' }, 'x').error && r.players.x.role === 'r', 'removed winners come back as racers in the lobby (same room, same code)');
+  A({ type: 'start', seed: 4 }, 'ad'); ok(r.status === 'racing' && r.g.gm === 3 && r.g.qo.slice().sort().join() === E.gameRefs(qs, S4, 3).map(x => x.ref).sort().join(), 'game 3 starts in the same room with its own 5 questions');
+  // after game 3 there is no game 4 (not full): the lobby stays on game 3 and the admin chooses
+  r.status = 'finished'; r.g.phase = 'done'; A({ type: 'reset' }, 'ad'); ok(r.gm === 3, 'no next playable game in this set: lobby stays on the same game, admin chooses');
+  A({ type: 'start', seed: 5 }, 'ad'); r.status = 'finished'; r.g.phase = 'done';
+  ok(!A({ type: 'reset', set: 'OPTIONAL QUESTIONS 2', gm: 6 }, 'ad').error && r.status === 'lobby' && r.set === 'OPTIONAL QUESTIONS 2' && r.gm === 6, 'admin can choose any set and game for the next one');
+  // old room without rn on its cars still ends after 30
+  ok(E.roundsOf({}) === 30 && E.roundsOf({ rn: 5 }) === 5, 'cars from before v4.1 (no rn) keep their 30-question game');
 }
 const src2 = fs.readFileSync(__dirname + '/../questions.js', 'utf8'); ok(src2 === fs.readFileSync('/workspace/zaman-cricket-quiz/questions.js', 'utf8'), 'questions.js unchanged (same as cricket quiz)');
 console.log(fails ? fails + ' FAILED' : 'ALL PASSED'); process.exit(fails ? 1 : 0);

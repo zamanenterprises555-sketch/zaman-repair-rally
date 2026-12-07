@@ -249,3 +249,13 @@ small.ph,.ph{color:#9fb0cf;font-size:.72rem;white-space:nowrap}
 .cardrow span{display:flex;flex-direction:column}.cardrow small{color:var(--mut);font-size:.78rem}.cardrow .cw{color:var(--gold);font-size:.86rem;text-align:right}
 .won .bigplace{font-size:3rem;font-weight:800;color:var(--gold);margin:6px 0}
 .mkme p{margin:6px 0}
+/* v4.1: set + game picker (games greyed until their 5 questions are there) */
+.gmgrp{margin-top:12px}
+.gmrow{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:6px}
+.gmbtn{display:flex;flex-direction:column;align-items:center;gap:2px;padding:10px 6px;border-radius:12px;border:1.5px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:inherit;font:inherit;cursor:pointer}
+.gmbtn b{font-size:15px}
+.gmbtn small{font-size:12px;opacity:.8}
+.gmbtn.sel{border-color:#f5b400;background:rgba(245,180,0,.18)}
+.gmbtn.off,.gmbtn:disabled.off{opacity:.38;filter:grayscale(1);cursor:not-allowed}
+.gmbtn:disabled:not(.off){cursor:default}
+.gtag{display:inline-block;margin:2px auto 6px;padding:4px 12px;border-radius:999px;background:rgba(245,180,0,.18);border:1px solid rgba(245,180,0,.5);font-weight:700;font-size:14px}

@@ -18,7 +18,8 @@
  */
 (function (root) {
   'use strict';
-  var LAPS = 3, CPS = 10, ROUNDS = LAPS * CPS, LAP_STEPS = 50, FINISH = LAPS * LAP_STEPS;
+  var LAPS = 3, CPS = 10, LAP_STEPS = 50, FINISH = LAPS * LAP_STEPS;
+  var GAME_Q = 5, GAMES = 6, ROUNDS = GAME_Q; // v4.1: a set of 30 = 6 games of 5 questions; a player completes after their game's 5 questions
   var MAX_RACERS = 11, MIN_RACERS = 2, SET_SIZE = 30, MAX_PLAYERS = 40, ROOM_V = 6, FIRST_CUSTOM = 3;
   var VERIFY_GRACE = 2000, MAX_STEP = 8; // network allowance for a late ശരി tap (Firebase rules use the same); 5 + nitro 3
   var MARKS = [5, 3, 2], MARK_REST = 1;
@@ -47,17 +48,29 @@
   function isMcq(q) { return !!q && Array.isArray(q.o) && q.o.length > 1 && typeof q.a === 'number'; }
   function setNumber(name) { var m = String(name).match(/(\d+)\s*$/); return m ? +m[1] : 0; }
   function optName(n) { return 'OPTIONAL QUESTIONS ' + n; }
-  // A race needs 30 multiple-choice questions (one per checkpoint).
-  function setPlayable(qs, name) {
-    var a = qs && qs[name];
-    return !!(a && setType(name) && a.length >= SET_SIZE && a.slice(0, SET_SIZE).every(isMcq));
+  // v4.1: a set (30 questions) = 6 games of 5. Game g = questions at positions 5(g-1) .. 5g-1 (custom sets: by slot number
+  // 0..29, built-in sets: by position). A game is playable when all 5 of its questions are there (multiple choice).
+  function gameRefs(qs, name, gm) {
+    var a = (qs || {})[name], lo = (gm - 1) * GAME_Q, hi = lo + GAME_Q, out = [];
+    if (!a || !setType(name) || !(gm >= 1 && gm <= GAMES)) return [];
+    var bySlot = a.some(function (q) { return q && typeof q.sl === 'number'; });
+    a.forEach(function (q, i) { var pos = bySlot ? (q && typeof q.sl === 'number' ? q.sl : -1) : i; if (pos >= lo && pos < hi) out.push({ pos: pos, ref: refOf(name, q, i), q: q }); });
+    out.sort(function (x, y) { return x.pos - y.pos; });
+    return out;
   }
+  function gamePlayable(qs, name, gm) { var r = gameRefs(qs, name, gm); return r.length === GAME_Q && r.every(function (x) { return isMcq(x.q); }); }
+  function gameCount(qs, name, gm) { return gameRefs(qs, name, gm).filter(function (x) { return isMcq(x.q); }).length; }
+  function setGames(qs, name) { var o = []; for (var g = 1; g <= GAMES; g++) o.push({ gm: g, count: gameCount(qs, name, g), ok: gamePlayable(qs, name, g) }); return o; }
+  function setPlayable(qs, name) { for (var g = 1; g <= GAMES; g++) if (gamePlayable(qs, name, g)) return true; return false; }
+  function firstGame(qs, name) { for (var g = 1; g <= GAMES; g++) if (gamePlayable(qs, name, g)) return g; return 0; }
+  // the next playable game of the same set after game gm (0 = none)
+  function nextGame(qs, name, gm) { for (var g = (+gm || 0) + 1; g <= GAMES; g++) if (gamePlayable(qs, name, g)) return g; return 0; }
   function listSets(qs) {
     qs = qs || {};
     return SET_TYPES.map(function (t) {
       var sets = Object.keys(qs).filter(function (k) { var st = setType(k); return st && st.key === t.key; })
         .sort(function (a, b) { return setNumber(a) - setNumber(b); })
-        .map(function (k) { return { name: k, count: (qs[k] || []).length, ok: setPlayable(qs, k) }; });
+        .map(function (k) { var gs = setGames(qs, k); return { name: k, count: (qs[k] || []).length, ok: gs.some(function (x) { return x.ok; }), games: gs }; });
       return { type: t, sets: sets };
     });
   }
@@ -66,12 +79,16 @@
     var out = {};
     Object.keys(raw || {}).forEach(function (n) {
       if (!/^\d{1,3}$/.test(n) || +n < FIRST_CUSTOM) return;
-      var m = raw[n] || {}, arr = Object.keys(m).sort().map(function (id) {
+      var m = raw[n] || {}, used = {}, ids = Object.keys(m).sort();
+      ids.forEach(function (id) { if (m[id] && m[id].sl != null && /^\d+$/.test(String(m[id].sl))) used[String(m[id].sl)] = 1; });
+      var nextFree = 0; // old (v3) questions without a slot: the same free positions the admin app will give them (id order)
+      var arr = ids.map(function (id) {
         var x = m[id] || {}, o = Array.isArray(x.o) ? x.o.slice(0, 4) : [0, 1, 2, 3].map(function (k) { return (x.o || {})[k]; });
         var q = { id: id, q: String(x.q || ''), o: o.map(function (v) { return String(v == null ? '' : v); }), a: +x.a, type: 'mcq' };
         if (x.img) q.img = String(x.img);
+        if (x.sl != null && /^\d+$/.test(String(x.sl))) q.sl = +x.sl; else { while (used[String(nextFree)]) nextFree++; q.sl = nextFree; used[String(nextFree)] = 1; }
         return q;
-      }).filter(isMcq);
+      }).filter(isMcq).sort(function (a, b) { return a.sl - b.sl; });
       if (arr.length) out[optName(+n)] = arr;
     });
     return out;
@@ -113,7 +130,7 @@
     return 0;
   }
   function newRoom(o) {
-    var r = { v: ROOM_V, code: o.code, host: o.pid, createdAt: o.now || 0, solo: !!o.solo, status: 'lobby', set: o.set || 'OPTIONAL QUESTIONS 1', players: {} };
+    var r = { v: ROOM_V, code: o.code, host: o.pid, createdAt: o.now || 0, solo: !!o.solo, status: 'lobby', set: o.set || 'OPTIONAL QUESTIONS 1', gm: o.gm || 1, players: {} };
     if (o.adm) r.adm = o.adm;
     r.players[o.pid] = { name: o.name, role: o.adm === o.pid ? 's' : 'r', col: 0, online: true, joinedAt: o.now || 0 }; // admin: no car
     if (validPh(o.ph)) r.players[o.pid].ph = o.ph;
@@ -167,9 +184,10 @@
     if (c.q >= g.qo.length) return null;
     x = qOf(qs, g.qo[c.q], (g.qp || [])[c.q]); x.pit = false; x.key = qkey(c); return x;
   }
-  function isDone(c) { return !!(c.out || c.win || (!c.pit && c.q >= ROUNDS)); }
+  function roundsOf(c) { return (c && c.rn) || 30; } // a car made before v4.1 has no rn: its game is 30 questions
+  function isDone(c) { return !!(c.out || c.win || (!c.pit && c.q >= roundsOf(c))); }
   // finished all 30 questions, still in the room, waiting for the admin's 🏆 (place)
-  function isComplete(c) { return !!(c && !c.out && !c.win && !c.pit && c.q >= ROUNDS); }
+  function isComplete(c) { return !!(c && !c.out && !c.win && !c.pit && c.q >= roundsOf(c)); }
   // verify window: the admin has as long as the player took (question shown -> answer pressed), from the press
   function windowMs(room, id) { var g = room.g, c = g.cars[id], an = g.ans[id]; if (!c || !an || typeof an.at !== 'number') return 0; return Math.max(0, an.at - (c.qa || g.startAt || an.at)); }
   function deadline(room, id) { var an = room.g.ans[id]; if (!an || typeof an.at !== 'number') return Infinity; return an.at + windowMs(room, id); }
@@ -275,31 +293,36 @@
     }
     if (t === 'setSet') {
       if (!isAdmin(room, a.by) || room.status !== 'lobby') return err('അഡ്മിന് മാത്രം');
-      if (!setPlayable(qs, a.set)) return err('ഈ സെറ്റ് ഉടൻ വരുന്നു');
-      room.set = a.set; return { room: room };
+      var gmS = +a.gm || firstGame(qs, a.set);
+      if (!gamePlayable(qs, a.set, gmS)) return err('ഈ കളി ഉടൻ വരുന്നു');
+      room.set = a.set; room.gm = gmS; return { room: room };
     }
     if (t === 'start') {
       if (!isAdmin(room, a.by)) return err('അഡ്മിന് മാത്രം തുടങ്ങാം');
       if (room.status !== 'lobby') return err('റേസ് തുടങ്ങിക്കഴിഞ്ഞു');
-      if (!setPlayable(qs, room.set)) return err('കളിക്കാൻ പറ്റുന്ന സെറ്റ് തിരഞ്ഞെടുക്കുക');
+      var gmN = +room.gm || firstGame(qs, room.set);
+      if (!gamePlayable(qs, room.set, gmN)) return err('കളിക്കാൻ പറ്റുന്ന സെറ്റും കളിയും തിരഞ്ഞെടുക്കുക');
+      var mine = gameRefs(qs, room.set, gmN).map(function (x) { return x.ref; }), mineSet = {}; mine.forEach(function (r) { mineSet[r] = 1; });
       var ids = racerIds(room).slice(0, MAX_RACERS);
       if (ids.length < (room.solo ? 1 : MIN_RACERS)) return err('കുറഞ്ഞത് 2 റേസർമാർ വേണം');
-      // repair (pit) questions: from the other playable sets, else from this set
+      // repair (pit) questions: from complete games of the OTHER sets, else the other games of this set, else this game
       var pool = [];
-      Object.keys(qs).forEach(function (k) { if (k !== room.set && setPlayable(qs, k)) qs[k].forEach(function (q, i) { if (isMcq(q)) pool.push(refOf(k, q, i)); }); });
-      if (!pool.length) qs[room.set].forEach(function (q, i) { pool.push(refOf(room.set, q, i)); });
-      // new random order for every race (and every rematch); stored in the room so all phones match
+      function addPool(k, onlyOther) { for (var g2 = 1; g2 <= GAMES; g2++) { if (k === room.set && g2 === gmN) continue; if (!gamePlayable(qs, k, g2)) continue; gameRefs(qs, k, g2).forEach(function (x) { if (!mineSet[x.ref]) pool.push(x.ref); }); } }
+      Object.keys(qs).forEach(function (k) { if (k !== room.set && setType(k)) addPool(k); });
+      if (!pool.length) addPool(room.set);
+      if (!pool.length) pool = mine.slice();
+      // new random order for every game (and every next game); stored in the room so all phones match
       var R = rnd(a.seed || 12345);
       function shuf(arr) { for (var i = arr.length - 1; i > 0; i--) { var j = Math.floor(R() * (i + 1)); var tmp = arr[i]; arr[i] = arr[j]; arr[j] = tmp; } return arr; }
       function perm(ref) { var q = qOf(qs, ref).q; if (!isMcq(q) || q.o.length > 10) return ''; return shuf(q.o.map(function (o, k) { return k; })).join(''); }
-      var qo = shuf(qs[room.set].map(function (q, i) { return refOf(room.set, q, i); })).slice(0, ROUNDS);
-      shuf(pool);
+      var qo = shuf(mine.slice()).slice(0, ROUNDS);
+      shuf(pool); if (pool.length > 60) pool = pool.slice(0, 60);
       var qp = qo.map(perm), pp2 = pool.map(perm);
       var cars = {};
-      ids.forEach(function (id, k) { cars[id] = { d: 0, b: BAT_START, st: 0, pit: 0, fin: 0, fr: -1, ok: 0, tt: 0, nit: 0, brk: 0, lane: k, mk: 0 }; if (validPh(P[id].ph)) cars[id].ph = P[id].ph; });
+      ids.forEach(function (id, k) { cars[id] = { d: 0, b: BAT_START, st: 0, pit: 0, fin: 0, fr: -1, ok: 0, tt: 0, nit: 0, brk: 0, lane: k, mk: 0, rn: ROUNDS }; if (validPh(P[id].ph)) cars[id].ph = P[id].ph; });
       room.status = 'racing';
       ids.forEach(function (id) { cars[id].q = 0; cars[id].pq = 0; cars[id].qa = nowT + COUNT_MS; });
-      room.g = { set: room.set, order: ids, cars: cars, phase: 'count', startAt: nowT + COUNT_MS, ans: {}, miss: {}, pool: pool, pp: pp2, qo: qo, qp: qp, pptr: 0, finN: 0, seq: 0, qm: {} };
+      room.g = { set: room.set, gm: gmN, order: ids, cars: cars, phase: 'count', startAt: nowT + COUNT_MS, ans: {}, miss: {}, pool: pool, pp: pp2, qo: qo, qp: qp, pptr: 0, finN: 0, seq: 0, qm: {} };
       return { room: room };
     }
     if (t === 'kick') { // admin removes a player (unknown number): lobby -> out of the room; race -> car out, others go on
@@ -342,7 +365,7 @@
       if (a.late) lr.late = 1;
       g.prank = ranking(room);
       if (c.pit) {
-        if (v === MK_OK) { c.pit = 0; c.b = Math.max(c.b, BAT_PIT); c.ok++; c.q++; lr.k = 'fix'; if (c.q >= ROUNDS) { c.ct = nowT; lr.done = 1; } } // repaired: next checkpoint question
+        if (v === MK_OK) { c.pit = 0; c.b = Math.max(c.b, BAT_PIT); c.ok++; c.q++; lr.k = 'fix'; if (c.q >= roundsOf(c)) { c.ct = nowT; lr.done = 1; } } // repaired: next checkpoint question
         else { c.pq = g.pptr++; lr.k = 'pitfail'; g.miss[id].push({ s: x.s, i: x.i, c: +an.i, p: 1, pm: x.pm || '' }); } // another repair question
       } else if (v === MK_OK) {
         // ONE score: marks by the order of ശരി on this question (5, 3, 2, then 1) = the car's steps
@@ -356,7 +379,7 @@
           else lr.nn = 1; // nitro earned, battery too low
         }
         c.mk = (c.mk || 0) + steps; c.d += steps; c.q++; lr.d = steps; lr.mk = steps; lr.k = 'ok';
-        if (c.q >= ROUNDS) { c.ct = nowT; lr.done = 1; } // all 30 done: waits for the admin's 🏆
+        if (c.q >= roundsOf(c)) { c.ct = nowT; lr.done = 1; } // the game's questions are done: waits for the admin's 🏆
       } else {
         c.b = Math.max(0, c.b - BAT_WRONG); c.st = 0; c.pit = 1; c.brk++; c.pq = g.pptr++;
         lr.k = 'wrong'; if (+an.i !== q.a) lr.aw = 1;
@@ -370,7 +393,7 @@
     if (t === 'win') { // admin: a complete player gets the next place (1, 2, 3 ... in press order) and leaves the room
       if (!isAdmin(room, a.by) || room.solo) return err('അഡ്മിന് മാത്രം');
       var cw = g.cars[a.pid]; if (!cw || cw.out || cw.win) return err('?');
-      if (!isComplete(cw)) return err('30 ചോദ്യം കഴിഞ്ഞിട്ടില്ല');
+      if (!isComplete(cw)) return err('എല്ലാ ചോദ്യവും കഴിഞ്ഞിട്ടില്ല');
       g.winN = (g.winN || 0) + 1; cw.win = g.winN; cw.wn = String((P[a.pid] || {}).name || '').slice(0, 20);
       delete P[a.pid]; delete g.ans[a.pid]; g.seq++;
       finishIfDone(room);
@@ -378,6 +401,9 @@
     }
     if (t === 'reset') {
       if (!isAdmin(room, a.by)) return err('അഡ്മിന് മാത്രം');
+      // after a finished game the lobby opens on the next playable game of the same set (or the game the admin chose)
+      if (a.set) { var gmR = +a.gm || firstGame(qs, a.set); if (gamePlayable(qs, a.set, gmR)) { room.set = a.set; room.gm = gmR; } }
+      else if (room.status === 'finished' && !a.same) { var nxg = nextGame(qs, room.set, +room.gm || (g && g.gm) || 0); if (nxg) room.gm = nxg; }
       room.status = 'lobby'; room.g = null;
       Object.keys(P).forEach(function (id) { if (P[id].out) delete P[id]; });
       return { room: room };
@@ -386,12 +412,12 @@
   }
 
   var api = {
-    LAPS: LAPS, CPS: CPS, ROUNDS: ROUNDS, LAP_STEPS: LAP_STEPS, FINISH: FINISH, MAX_RACERS: MAX_RACERS, MIN_RACERS: MIN_RACERS, SET_SIZE: SET_SIZE, ROOM_V: ROOM_V, FIRST_CUSTOM: FIRST_CUSTOM,
+    LAPS: LAPS, CPS: CPS, ROUNDS: ROUNDS, LAP_STEPS: LAP_STEPS, FINISH: FINISH, MAX_RACERS: MAX_RACERS, MIN_RACERS: MIN_RACERS, SET_SIZE: SET_SIZE, GAME_Q: GAME_Q, GAMES: GAMES, ROOM_V: ROOM_V, FIRST_CUSTOM: FIRST_CUSTOM,
     REVEAL_MS: REVEAL_MS, COUNT_MS: COUNT_MS, READ_MS: READ_MS, NITRO_EVERY: NITRO_EVERY, NITRO_BONUS: NITRO_BONUS, BAT_LOW: BAT_LOW, BAT_PIT: BAT_PIT, STEP: STEP,
     VERIFY_GRACE: VERIFY_GRACE, MAX_STEP: MAX_STEP, isComplete: isComplete, windowMs: windowMs, deadline: deadline, expired: expired, freeSlots: freeSlots,
     MK_OK: MK_OK, MK_BAD: MK_BAD, MARKS: MARKS, MARK_REST: MARK_REST, validPh: validPh, cleanPh: cleanPh, marksFor: marksFor, queue: queue, nextMarks: nextMarks, marksRank: marksRank,
     COLORS: COLORS, COLOR_ML: COLOR_ML, SET_TYPES: SET_TYPES,
-    setType: setType, isMcq: isMcq, listSets: listSets, setPlayable: setPlayable, setNumber: setNumber, optName: optName,
+    setType: setType, isMcq: isMcq, listSets: listSets, setPlayable: setPlayable, gamePlayable: gamePlayable, gameCount: gameCount, setGames: setGames, firstGame: firstGame, nextGame: nextGame, gameRefs: gameRefs, roundsOf: roundsOf, setNumber: setNumber, optName: optName,
     customSets: customSets, mergeSets: mergeSets, nextCustomSet: nextCustomSet,
     newRoom: newRoom, normalize: normalize, reduce: reduce, racerIds: racerIds, ranking: ranking, questionFor: questionFor, qOf: qOf, permute: permute, qkey: qkey, isDone: isDone,
     activeIds: activeIds, answered: answered, adminView: adminView, isAdmin: isAdmin, clone: clone
