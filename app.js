@@ -18,7 +18,7 @@ var firebaseConfig = {
 };
 var ACADEMY = 'https://zamanenterprises555-sketch.github.io/zaman-smartphone-repair-academy/';
 var ROOMS = 'rallyRooms/', CHAT = 'rallyChat/';
-var APP_V = '4.2.0';
+var APP_V = '4.2.1';
 var E = window.Engine, BASE_QS = (typeof questionSets !== 'undefined') ? questionSets : {}, QS = BASE_QS;
 var db = null;
 try { if (window.firebase) { firebase.initializeApp(firebaseConfig); db = firebase.database(); var emu = null; try { emu = JSON.parse(localStorage.getItem('zrr_emu') || 'null'); } catch (e) {} if (emu && emu.h) db.useEmulator(emu.h, emu.p); } } catch (e) { db = null; } // zrr_emu: local rules testing only
@@ -216,11 +216,16 @@ function canClaim(r, auto) { // super: any room (automatically only when nobody 
   var ap = r.players[r.adm]; if (!ap || !ap.online) return true; // the admin phone left
   return isAdmPhone() && r.sa === 1; // another phone of the super admin
 }
+function takeoverHtml() { // super admin only: take a room another admin is running (lobby or mid-race). No rules change: rallyProof/r{CODE} already can change adm + sa at any time.
+  if (!isAdmPhone() || !canClaim(S.room)) return '';
+  var r = S.room, who = r.adm && r.players[r.adm] ? esc(nm(r.adm)) : '';
+  return '<div class="card takebox" id="takeBox"><p>👑 ഈ റൂം ഇപ്പോൾ ' + (who ? '<b>' + who + '</b>' : 'മറ്റൊരു അഡ്മിൻ') + ' നടത്തുകയാണ്. ഏറ്റെടുത്താൽ അവർക്ക് ഇനി ശരി / തെറ്റ് കൊടുക്കാൻ പറ്റില്ല. സമയവും ക്യൂവും ഇവിടെ തുടരും; സ്കോർ കാർഡ് നിങ്ങളുടെ ലിസ്റ്റിലേക്ക് വരും.</p><button class="btn gold" data-act="claimRoom">👑 ഈ റൂം ഞാൻ ഏറ്റെടുക്കാം</button></div>';
+}
 function claimRoom(auto) {
   var r = S.room; if (!S.ref || !canClaim(r, auto) || S.claiming) return;
   S.claiming = true; var u = {}; u[ROOMS + r.code + '/adm'] = S.me; admProof(u, 'r' + r.code); if (isAdmPhone() && r.sa !== 1) u[ROOMS + r.code + '/sa'] = 1;
   if (r.status === 'lobby' && r.players[S.me]) u[ROOMS + r.code + '/players/' + S.me + '/role'] = 's'; // admin = controller only, no car
-  db.ref().update(u).then(function () { S.claiming = false; toast('🛡️ നിങ്ങൾ ഈ റൂമിന്റെ അഡ്മിൻ', true); }).catch(function (e) { S.claimFailed = true; S.claiming = false; if (isSub()) saFail(e); else admFail(e); });
+  db.ref().update(u).then(function () { S.claiming = false; toast(isAdmPhone() ? '👑 നിങ്ങൾ ഈ റൂമിന്റെ അഡ്മിൻ' : '🛡️ നിങ്ങൾ ഈ റൂമിന്റെ അഡ്മിൻ', true); }).catch(function (e) { S.claimFailed = true; S.claiming = false; if (isSub()) saFail(e); else admFail(e); });
 }
 
 // ------------------------------------------------------------ custom questions (Firebase rallyQ/, images in rallyImg/)
@@ -832,7 +837,11 @@ function doneList(r) {
 function renderAdmin() {
   var el = $('#adm'); if (!el) return;
   var r = S.room, g = r.g;
-  if (!amAdmin() || g.phase !== 'q') { if (el.innerHTML) el.innerHTML = ''; S.admKey = ''; return; }
+  if (!amAdmin() || g.phase !== 'q') {
+    var tk = 'take:' + (r.adm || '') + ':' + (g && g.phase || '') + ':' + (isAdmPhone() && canClaim(r) ? 1 : 0);
+    if (S.admKey === tk) return; S.admKey = tk;
+    el.innerHTML = takeoverHtml(); return;
+  }
   var qu = E.queue(r), head = qu[0], myC = g.cars[S.me];
   // solo: the player is also racing; the next person's answer stays hidden while he is on the same question
   var hide = head && head !== S.me && myC && !E.isDone(myC) && !E.answered(r, S.me) && !myC.pit && !g.cars[head].pit && g.cars[head].q === myC.q;
@@ -892,6 +901,7 @@ function renderResult() {
     var c = g.cars[id];
     return '<tr' + (id === S.me ? ' class="me"' : '') + '><td>' + (c.win ? '🏆' + c.win : c.out ? '—' : i + 1) + '</td><td><i class="dot" style="background:' + col(carCol(r, id)) + '"></i>' + esc(carName(r, id)) + (c.out ? ' <small>(നീക്കി)</small>' : '') + '</td><td><b>' + (c.mk || 0) + '</b></td><td>' + c.ok + '</td><td>' + c.nit + '</td><td>' + c.brk + '</td></tr>';
   }).join('') + '</table></div>';
+  if (!S.solo && isAdmPhone() && canClaim(r)) h += takeoverHtml();
   if (!S.solo && admin) {
     var sub = !isAdmPhone();
     h += g.cs ? '<div class="card ok">✅ സ്കോർ കാർഡ് സേവ് ചെയ്തു (തീയതി, സമയം, റൂം കോഡ്).<button class="btn sec sm" data-act="view" data-v="cards" style="margin-top:8px">📜 പഴയ സ്കോർ കാർഡുകൾ</button></div>' : S.cardErr ? '<div class="card warn">സ്കോർ കാർഡ് സേവ് ചെയ്യാൻ പറ്റിയില്ല: ' + esc(S.cardErr) + '<button class="btn sm" data-act="saveCard" style="margin-top:8px">വീണ്ടും ശ്രമിക്കുക</button></div>' : '<div class="card wait">സ്കോർ കാർഡ് സേവ് ചെയ്യുന്നു…</div>';
@@ -1583,7 +1593,7 @@ document.addEventListener('click', function (ev) {
   else if (a === 'reset') dispatch({ type: 'reset' });
   else if (a === 'ans') answer(+b.dataset.i);
   else if (a === 'mark') { b.disabled = true; dispatch({ type: 'mark', pid: b.dataset.id, k: b.dataset.k, v: +b.dataset.v }); }
-  else if (a === 'claimRoom') { S.claimFailed = false; claimRoom(); }
+  else if (a === 'claimRoom') { S.claimFailed = false; if (S.room && S.room.status !== 'lobby' && !confirm('ഈ റൂം ഏറ്റെടുക്കണോ? ഇപ്പോഴത്തെ അഡ്മിന് ഇനി ശരി / തെറ്റ് കൊടുക്കാൻ പറ്റില്ല.')) return; claimRoom(); }
   else if (a === 'editor') goView('editor');
   else if (a === 'home') goView('home');
   else if (a === 'view') goView(b.dataset.v);

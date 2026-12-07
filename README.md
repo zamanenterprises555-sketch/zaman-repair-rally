@@ -5,6 +5,10 @@ It's free to host and run: GitHub Pages for the site and the free Firebase Spark
 
 **Live:** https://zamanenterprises555-sketch.github.io/zaman-repair-rally/
 
+## v4.2.1 · റേസിനിടയിൽ റൂം ഏറ്റെടുക്കുക
+- 👑 സൂപ്പർ അഡ്മിന് (അൻവർ) ലോബിയിൽ മാത്രമല്ല, **റേസ് നടക്കുമ്പോഴും** «👑 ഈ റൂം ഞാൻ ഏറ്റെടുക്കാം» കാണും. ഏറ്റെടുത്താൽ ഇപ്പോഴത്തെ അഡ്മിന് ഇനി ശരി / തെറ്റ് കൊടുക്കാൻ പറ്റില്ല; സമയവും ക്യൂവും അതുപോലെ തുടരും; സ്കോർ കാർഡ് അൻവറുടെ ലിസ്റ്റിലേക്ക് വരും. (Firebase rules മാറ്റേണ്ടതില്ല.)
+- Tests: `tests/takeover.e2e.js`.
+
 ## v4.2 · 👑 സൂപ്പർ അഡ്മിൻ + 🛡️ അഡ്മിൻമാർ + ഒരു സമയം ഒരു ഉത്തരം
 - **👑 സൂപ്പർ അഡ്മിൻ = അൻവർ മാത്രം.** പഴയ അഡ്മിൻ PIN ഇപ്പോൾ സൂപ്പർ അഡ്മിൻ PIN. «👑 സൂപ്പർ അഡ്മിൻ PIN മാറ്റുക» വഴി പുതിയ PIN ഇടാം; മാറ്റിയാൽ പഴയ PIN ഒരു ഫോണിലും പ്രവർത്തിക്കില്ല (പഴയ PIN ഉള്ള ഫോൺ തുറക്കുമ്പോൾ തന്നെ പൂട്ടും).
 - **🛡️ അഡ്മിൻമാർ** (സൂപ്പർ അഡ്മിന് മാത്രം): പേര് + ഫോൺ + അവരുടെ സ്വന്തം PIN (ഒരിക്കൽ മാത്രം കാണും, Firebase-ൽ hash മാത്രം). «🔑 പുതിയ PIN», «❌ ഒഴിവാക്കുക». ഒഴിവാക്കിയാൽ / PIN മാറ്റിയാൽ പഴയ PIN ഉടൻ നിൽക്കും (Firebase rules തന്നെ തടയും).
@@ -19,7 +23,7 @@ It's free to host and run: GitHub Pages for the site and the free Firebase Spark
 - Verify queue: rooms made with the v4.2 rules carry `vq = 1` (set only at creation). `g/ans/{id}/sh` = server time the answer was shown on the admin phone (written once, by the room admin proof). Deadline = `sh + (at − qa)`; ശരി needs `sh`; rules late check `now <= sh + at − qa + 2000`. A decision stamps the next answer's `sh` in the same update.
 - Score cards of sub-admins: `rallyCardsA/{ah}/{key}` (+ `st`, `gk` for the standing). The super app reads them with its own cards and adds each game once to `rallyStand` (guard key `g/{CODE}_{startAt}`, card flag `sd`). On remove the cards move to `rallyCards/{superHash}`.
 - Before the v4.2 rules are published the app works as v4.1 (no sub-admins, old timing); it detects the rules by reading `rallyAdI/000…`.
-- Tests: `tests/rules.test.js` (v4.2 section), `tests/engine.test.js` (vq), `tests/admins.e2e.js`, `tests/subcards.e2e.js`.
+- Tests: `tests/rules.test.js` (v4.2 section), `tests/engine.test.js` (vq), `tests/admins.e2e.js`, `tests/subcards.e2e.js`, `tests/takeover.e2e.js` (v4.2.1).
 
 ## v4.1 · കളി = 5 ചോദ്യം (ലളിതമായി)
 - ഓരോ സെറ്റിലും 30 ചോദ്യം = **6 കളി**, ഓരോ കളിയിലും **5 ചോദ്യം**: കളി 1 = ചോദ്യം 1-5, കളി 2 = 6-10 … കളി 6 = 26-30 (കസ്റ്റം സെറ്റിൽ സ്ലോട്ട് നമ്പർ അനുസരിച്ച്; OPTIONAL QUESTIONS 1, 2 ഉം).

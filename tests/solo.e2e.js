@@ -8,7 +8,7 @@ const H = require('./_h'); const { ok } = H;
   await p.goto(H.BASE); await p.waitForTimeout(1200);
   const order = await p.evaluate(() => [...document.querySelectorAll('#home .card')].map(c => c.className + ':' + (c.querySelector('h3') || {}).textContent));
   ok(/addq/.test(order[0]) && /ചോദ്യം ചേർക്കുക/.test(order[0]), 'home: «ചോദ്യം ചേർക്കുക» is the first card');
-  ok(await p.evaluate(() => ZRR.V === '4.2.0'), 'app version 4.2.0');
+  ok(await p.evaluate(() => ZRR.V === '4.2.1'), 'app version 4.2.1');
   ok(!!(await p.$('#phoneIn')), 'home: name + mobile number fields');
   await H.shot(p, 'v4-10-home.png');
   await p.fill('#nameIn', 'അൻവർ'); await p.fill('#phoneIn', ''); await p.selectOption('#soloBots', '3'); await p.click('[data-act=solo]');

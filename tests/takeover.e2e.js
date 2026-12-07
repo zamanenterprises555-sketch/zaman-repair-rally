@@ -1,0 +1,78 @@
+// v4.2.1: super admin takes over a room mid-race (no rules change). Emulator only.
+const H = require('./_h');
+const crypto = require('crypto');
+const ok = H.ok, TS = { '.sv': 'timestamp' };
+const SPH = '9847055555', SPIN = 'emu-sub-takeover'; // emulator test PIN only
+const ah = crypto.createHash('sha256').update('zrr-subadm-v42|' + SPH + '|' + SPIN).digest('hex');
+(async () => {
+  await H.resetDb();
+  const AH = H.hash(H.TEST_PIN), mh = H.mhash(SPH, SPIN);
+  await H.rest('PATCH', '', { ['rallyAd/' + AH + '/' + SPH]: { n: 'ഫൈസൽ', ah, t: 1 }, ['rallyAdI/' + ah]: { ph: SPH, n: 'ഫൈസൽ' }, ['rallyMk/' + AH + '/' + SPH]: { n: 'ഫൈസൽ', mh, s: '4', t: 1 }, ['rallyMkI/' + mh]: { ph: SPH, n: 'ഫൈസൽ', s: '4' } }, true);
+  const b = await H.browser();
+  const A = await H.phone(b, { admin: true }), S = await H.phone(b), R = await H.phone(b), T = await H.phone(b);
+  await S.goto(H.BASE); await S.waitForTimeout(1200); await S.click('[data-act=editor]'); await S.waitForSelector('#mkPh');
+  await S.fill('#mkPh', SPH); await S.fill('#mkPin', SPIN); await S.click('[data-act=mkLogin]'); await S.waitForSelector('[data-act=saLogout]', { timeout: 8000 });
+  await S.click('[data-act=view][data-v=home]'); await S.waitForSelector('#nameIn'); await S.fill('#nameIn', 'ഫൈസൽ');
+  await S.click('[data-act=create]'); await S.waitForSelector('.code', { timeout: 10000 });
+  const code = (await S.textContent('.code')).trim();
+  const join = async (pg, name, ph) => { await pg.goto(H.BASE + '?room=' + code); await pg.waitForTimeout(600); await pg.fill('#nameIn', name); await pg.fill('#phoneIn', ph); await pg.click('[data-act=join]'); await pg.waitForSelector('.code'); };
+  await join(R, 'റമീസ്', '9847011111'); await join(T, 'സലീം', '9847022222');
+  const rid = await R.evaluate(() => ZRR.S.me), tid = await T.evaluate(() => ZRR.S.me);
+  const sme = await S.evaluate(() => ZRR.S.me);
+  await S.waitForTimeout(800); await S.click('[data-act=start]');
+  await H.until(R, s => s.phase === 'q', 15000);
+  await R.waitForSelector('[data-act=ans]'); await R.waitForTimeout(5000);
+  await R.click(`[data-act=ans][data-i="${await H.correct(R)}"]`); await T.waitForTimeout(600);
+  await T.click(`[data-act=ans][data-i="${await H.correct(T)}"]`);
+  await H.until(S, s => s.q.length === 2, 8000); await S.waitForTimeout(1200);
+  const sh0 = (await H.rest('GET', 'rallyRooms/' + code + '/g/ans/' + rid + '/sh')).v;
+  ok(typeof sh0 === 'number', 'first answer already shown (clock running) before takeover');
+  // super admin joins mid-race as spectator and sees the in-race button
+  await A.goto(H.BASE); await A.waitForTimeout(800); await A.fill('#nameIn', 'അൻവർ');
+  await A.fill('#codeIn', code); await A.click('[data-act=join]'); await A.waitForSelector('#game', { timeout: 10000 });
+  await A.waitForSelector('#takeBox', { timeout: 8000 });
+  ok(/ഏറ്റെടുക്കാം/.test(await A.textContent('#takeBox')) && (await A.evaluate(() => ZRR.S.room.adm)) === sme, 'super admin sees the in-race takeover button; sub-admin still runs the room');
+  await H.hideToast(A); await A.locator('#takeBox').scrollIntoViewIfNeeded();
+  await H.shot(A, 'v42-09-in-race-takeover.png', true);
+  A.once('dialog', d => d.accept()); await A.click('#takeBox [data-act=claimRoom]');
+  await A.waitForFunction(() => ZRR.S.room && ZRR.S.room.adm === ZRR.S.me, { timeout: 8000 });
+  const room = (await H.rest('GET', 'rallyRooms/' + code)).v;
+  ok(room.adm === (await A.evaluate(() => ZRR.S.me)) && room.sa === 1, 'after takeover: super admin is room.adm and sa = 1');
+  const sh1 = (await H.rest('GET', 'rallyRooms/' + code + '/g/ans/' + rid + '/sh')).v;
+  ok(sh1 === sh0, 'verify-queue clock did not restart (same sh)');
+  await A.waitForSelector('#adm .nextp[data-id]', { timeout: 8000 });
+  ok((await A.getAttribute('#adm .nextp[data-id]', 'data-id')) === rid && !!(await A.$('#okBtn')), 'super admin now sees the same first answer and can decide');
+  ok(!(await S.$('#okBtn')) && (await S.evaluate(() => ZRR.S.room.adm !== ZRR.S.me)), 'sub-admin lost the verify buttons');
+  const denied = await S.evaluate(id => {
+    const r = ZRR.S.room, c = r.g.cars[id], u = {};
+    u['rallyRooms/' + r.code + '/g/cars/' + id] = Object.assign({}, c, { mk: (c.mk || 0) + 5, d: (c.d || 0) + 5, q: c.q + 1, dk: 'hack', qa: firebase.database.ServerValue.TIMESTAMP });
+    u['rallyRooms/' + r.code + '/g/ans/' + id] = null;
+    const sa = JSON.parse(localStorage.getItem('zrr_sa') || '{}');
+    u['rallySProof/m' + r.code] = { k: sa.ah, p: sa.ph, d: ZRR.S.me, t: firebase.database.ServerValue.TIMESTAMP };
+    return firebase.database().ref().update(u).then(() => 'w', () => 'denied');
+  }, rid);
+  ok(denied === 'denied', 'sub-admin decision is refused by the rules after takeover');
+  await A.click(`[data-act=mark][data-id="${rid}"][data-v="1"]`); await A.waitForTimeout(1200);
+  const c = (await H.rest('GET', 'rallyRooms/' + code + '/g/cars/' + rid)).v;
+  ok(c.mk === 5, 'super admin ശരി after takeover: 5 marks');
+  await A.waitForSelector(`[data-act=mark][data-id="${tid}"][data-v="1"]`, { timeout: 8000 });
+  await A.click(`[data-act=mark][data-id="${tid}"][data-v="1"]`); await A.waitForTimeout(1000);
+  ok(((await H.rest('GET', 'rallyRooms/' + code + '/g/cars/' + tid)).v).mk === 3, 'second answer still decided in order (3 marks) after takeover');
+  // finish the game so the score card is saved under the super admin
+  await H.rest('PATCH', 'rallyRooms/' + code + '/g/cars/' + rid, { q: 4, d: 20, mk: 20, qa: TS }, true);
+  await H.rest('PATCH', 'rallyRooms/' + code + '/g/cars/' + tid, { q: 4, d: 13, mk: 13, qa: TS }, true);
+  await R.waitForTimeout(4000);
+  await R.click(`[data-act=ans][data-i="${await H.correct(R)}"]`); await T.waitForTimeout(400); await T.click(`[data-act=ans][data-i="${await H.correct(T)}"]`);
+  await H.until(A, s => s.q.length === 2, 8000); await A.waitForTimeout(800);
+  await A.click(`[data-act=mark][data-id="${rid}"][data-v="1"]`); await A.waitForTimeout(1200);
+  await A.click(`[data-act=mark][data-id="${tid}"][data-v="1"]`); await A.waitForTimeout(1200);
+  A.once('dialog', d => d.accept()); await A.click(`[data-act=win][data-id="${rid}"]`); await A.waitForTimeout(1200);
+  A.once('dialog', d => d.accept()); await A.click(`[data-act=win][data-id="${tid}"]`);
+  await A.waitForSelector('#result .card.ok', { timeout: 10000 }); await A.waitForTimeout(800);
+  const mine = (await H.rest('GET', 'rallyCards/' + AH, undefined, true)).v || {};
+  const theirs = (await H.rest('GET', 'rallyCardsA/' + ah)).v || {};
+  const k = Object.keys(mine)[0];
+  ok(k && mine[k].code === code && mine[k].rows.length === 2 && !Object.keys(theirs).length, 'score card saved under the super admin, not the sub-admin');
+  const errs = [].concat(A.errs, S.errs, R.errs, T.errs); ok(errs.length === 0, 'no page errors ' + JSON.stringify(errs));
+  await b.close(); H.done();
+})();

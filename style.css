@@ -263,3 +263,6 @@ small.ph,.ph{color:#9fb0cf;font-size:.72rem;white-space:nowrap}
 .vwin.wait{border-color:var(--gold);color:#ffe08a}
 .adrow .mkn{display:flex;flex-direction:column;gap:2px}
 .adrow .mkn small{color:var(--mut,#9fb0d0)}
+/* v4.2.1 in-race takeover (super admin) */
+.takebox{border:1px solid var(--gold);background:#2a220c}
+.takebox p{margin:0 0 10px;font-size:.9rem}
