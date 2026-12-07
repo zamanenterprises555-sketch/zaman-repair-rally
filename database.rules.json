@@ -49,7 +49,7 @@
       "$code": {
         ".read": true,
         ".write": "newData.exists() || !data.child('createdAt').exists() || data.child('createdAt').val() < now - 86400000",
-        ".validate": "$code.matches(/^[A-Z0-9]{6}$/) && newData.child('v').val() === 5 && newData.child('createdAt').isNumber() && newData.child('createdAt').val() <= now + 600000 && newData.child('host').isString() && newData.child('status').isString() && newData.child('players').hasChildren() && !newData.child('g/order/11').exists() && (!data.exists() || newData.child('createdAt').val() === data.child('createdAt').val()) && (newData.child('adm').val() === data.child('adm').val() || (newData.child('adm').isString() && newData.parent().parent().child('rallyProof/r' + $code + '/t').val() === now))",
+        ".validate": "$code.matches(/^[A-Z0-9]{6}$/) && newData.child('v').val() === 6 && newData.child('createdAt').isNumber() && newData.child('createdAt').val() <= now + 600000 && newData.child('host').isString() && newData.child('status').isString() && newData.child('players').hasChildren() && !newData.child('g/order/11').exists() && (!data.exists() || newData.child('createdAt').val() === data.child('createdAt').val()) && (newData.child('adm').val() === data.child('adm').val() || (newData.child('adm').isString() && newData.parent().parent().child('rallyProof/r' + $code + '/t').val() === now))",
         "players": {
           "$pid": {
             "ph": {
@@ -60,13 +60,24 @@
         "g": {
           "cars": {
             "$id": {
-              ".validate": "(newData.child('dk').val() === data.child('dk').val() && newData.child('ph').val() === data.child('ph').val()) || (!data.exists() && !newData.child('dk').exists() && newData.child('mk').val() === 0) || (newData.child('dk').isString() && newData.child('dk').val() !== data.child('dk').val() && newData.child('ph').val() === data.child('ph').val() && data.parent().parent().child('ans/' + $id).exists() && newData.parent().parent().parent().parent().parent().child('rallyProof/m' + $code + '/t').val() === now)",
+              ".validate": "(newData.child('dk').val() === data.child('dk').val() && newData.child('ph').val() === data.child('ph').val() && newData.child('d').val() === data.child('d').val() && newData.child('q').val() === data.child('q').val() && newData.child('qa').val() === data.child('qa').val() && newData.child('pit').val() === data.child('pit').val() && (newData.child('win').val() === data.child('win').val() || newData.parent().parent().parent().parent().parent().child('rallyProof/m' + $code + '/t').val() === now)) || (!data.exists() && !newData.child('dk').exists() && !newData.child('win').exists() && newData.child('mk').val() === 0 && newData.child('d').val() === 0 && newData.child('q').val() === 0 && newData.child('pit').val() === 0) || (newData.child('dk').isString() && newData.child('dk').val() !== data.child('dk').val() && newData.child('ph').val() === data.child('ph').val() && newData.child('win').val() === data.child('win').val() && data.parent().parent().child('ans/' + $id).exists() && newData.parent().parent().parent().parent().parent().child('rallyProof/m' + $code + '/t').val() === now && newData.child('qa').val() === now && ((newData.child('mk').val() === data.child('mk').val() && newData.child('d').val() === data.child('d').val() && !(data.child('pit').val() === 1 && newData.child('pit').val() === 0)) || now <= data.parent().parent().child('ans/' + $id + '/at').val() * 2 - data.child('qa').val() + 2000))",
               "mk": {
-                ".validate": "newData.isNumber() && (newData.val() === data.val() || (!data.exists() && newData.val() === 0) || (newData.parent().child('dk').val() !== data.parent().child('dk').val() && newData.val() >= data.val() && newData.val() <= data.val() + 5))"
+                ".validate": "newData.isNumber() && (newData.val() === data.val() || (!data.exists() && newData.val() === 0) || (newData.parent().child('dk').val() !== data.parent().child('dk').val() && newData.val() >= data.val() && newData.val() <= data.val() + 8))"
               },
               "ph": {
                 ".validate": "newData.isString() && newData.val().matches(/^[6-9][0-9]{9}$/)"
+              },
+              "d": {
+                ".validate": "newData.isNumber() && newData.val() === newData.parent().child('mk').val()"
+              },
+              "win": {
+                ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 11"
               }
+            }
+          },
+          "ans": {
+            "$id": {
+              ".validate": "(newData.child('at').val() === data.child('at').val() && newData.child('k').val() === data.child('k').val() && newData.child('i').val() === data.child('i').val()) || (!data.exists() && newData.child('at').val() === now && newData.child('k').isString())"
             }
           }
         }
@@ -125,8 +136,8 @@
       ".read": true,
       "$n": {
         "$qid": {
-          ".write": "newData.parent().parent().parent().child('rallyProof/' + $qid + '/t').val() === now",
-          ".validate": "$n.matches(/^[0-9]{1,3}$/) && $qid.matches(/^[-_A-Za-z0-9]{1,40}$/) && newData.hasChildren(['q', 'o', 'a', 't'])",
+          ".write": "newData.parent().parent().parent().child('rallyProof/' + $qid + '/t').val() === now || (!newData.exists() && newData.parent().parent().parent().child('rallyMProof/' + $qid + '/t').val() === now)",
+          ".validate": "$n.matches(/^[0-9]{1,3}$/) && $qid.matches(/^[-_A-Za-z0-9]{1,40}$/) && newData.hasChildren(['q', 'o', 'a', 't']) && (newData.child('sl').exists() || (data.exists() && !data.child('sl').exists()))",
           "q": {
             ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 400"
           },
@@ -145,6 +156,15 @@
           "t": {
             ".validate": "newData.isNumber()"
           },
+          "sl": {
+            ".validate": "newData.isString() && newData.val().matches(/^([0-9]|[12][0-9])$/) && newData.parent().parent().parent().parent().child('rallySlot/' + $n + '/' + newData.val()).val() === $qid"
+          },
+          "by": {
+            ".validate": "newData.isString() && newData.val().matches(/^[6-9][0-9]{9}$/)"
+          },
+          "bn": {
+            ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 20"
+          },
           "$other": {
             ".validate": false
           }
@@ -154,8 +174,117 @@
     "rallyImg": {
       "$qid": {
         ".read": true,
-        ".write": "newData.parent().parent().child('rallyProof/' + $qid + '/t').val() === now",
+        ".write": "newData.parent().parent().child('rallyProof/' + $qid + '/t').val() === now || (newData.parent().parent().child('rallyMProof/' + $qid + '/t').val() === now && (newData.exists() ? newData.parent().parent().child('rallyPend/' + newData.parent().parent().child('rallyMProof/' + $qid + '/n').val() + '/' + $qid).exists() : (!newData.parent().parent().child('rallyPend/' + newData.parent().parent().child('rallyMProof/' + $qid + '/n').val() + '/' + $qid).exists() && !newData.parent().parent().child('rallyQ/' + newData.parent().parent().child('rallyMProof/' + $qid + '/n').val() + '/' + $qid).exists())))",
         ".validate": "newData.isString() && newData.val().beginsWith('data:image/jpeg;base64,') && newData.val().length <= 200000"
+      }
+    },
+    "rallySlot": {
+      ".read": true,
+      "$n": {
+        "$k": {
+          ".write": "(!data.exists() && newData.exists()) || (data.exists() && !newData.exists() && newData.parent().parent().parent().child('rallyQ/' + $n + '/' + data.val() + '/sl').val() !== $k)",
+          ".validate": "$n.matches(/^[0-9]{1,3}$/) && $k.matches(/^([0-9]|[12][0-9])$/) && newData.isString() && newData.parent().parent().parent().child('rallyQ/' + $n + '/' + newData.val() + '/sl').val() === $k"
+        }
+      }
+    },
+    "rallyPend": {
+      ".read": true,
+      "$n": {
+        "$qid": {
+          ".write": "newData.parent().parent().parent().child('rallyProof/' + $qid + '/t').val() === now || (newData.parent().parent().parent().child('rallyMProof/' + $qid + '/t').val() === now && (!newData.exists() || root.child('rallyMk/' + root.child('rallyAdmin/h').val() + '/' + newData.parent().parent().parent().child('rallyMProof/' + $qid + '/p').val() + '/s').val() === $n))",
+          ".validate": "$n.matches(/^([3-9]|[1-9][0-9]{1,2})$/) && $qid.matches(/^m[6-9][0-9]{9}_[-_A-Za-z0-9]{1,28}$/) && newData.hasChildren(['q', 'o', 'a', 't', 'by', 'bn']) && $qid.beginsWith('m' + newData.child('by').val() + '_')",
+          "q": {
+            ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 400"
+          },
+          "o": {
+            ".validate": "newData.hasChildren(['0', '1', '2', '3'])",
+            "$k": {
+              ".validate": "$k.matches(/^[0-3]$/) && newData.isString() && newData.val().length >= 1 && newData.val().length <= 150"
+            }
+          },
+          "a": {
+            ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 3"
+          },
+          "img": {
+            ".validate": "newData.isString() && newData.val() === $qid"
+          },
+          "t": {
+            ".validate": "newData.isNumber()"
+          },
+          "by": {
+            ".validate": "newData.isString() && newData.val().matches(/^[6-9][0-9]{9}$/)"
+          },
+          "bn": {
+            ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 20"
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      }
+    },
+    "rallyMk": {
+      "$h": {
+        ".read": "$h === root.child('rallyAdmin/h').val()",
+        ".write": "$h === root.child('rallyAdmin/h').val() || $h === newData.parent().parent().child('rallyAdmin/h').val()",
+        "$ph": {
+          ".validate": "$ph.matches(/^[6-9][0-9]{9}$/) && newData.hasChildren(['n', 'mh', 's', 't'])",
+          "n": {
+            ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 20"
+          },
+          "mh": {
+            ".validate": "newData.isString() && newData.val().matches(/^[0-9a-f]{64}$/)"
+          },
+          "s": {
+            ".validate": "newData.isString() && (newData.val() === '' || newData.val().matches(/^([3-9]|[1-9][0-9]{1,2})$/))"
+          },
+          "t": {
+            ".validate": "newData.isNumber()"
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      }
+    },
+    "rallyMkI": {
+      "$mh": {
+        ".read": true,
+        ".write": "newData.parent().parent().child('rallyProof/mk/t').val() === now",
+        ".validate": "$mh.matches(/^[0-9a-f]{64}$/) && newData.hasChildren(['ph', 'n', 's'])",
+        "ph": {
+          ".validate": "newData.isString() && newData.val().matches(/^[6-9][0-9]{9}$/)"
+        },
+        "n": {
+          ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 20"
+        },
+        "s": {
+          ".validate": "newData.isString() && (newData.val() === '' || newData.val().matches(/^([3-9]|[1-9][0-9]{1,2})$/))"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "rallyMProof": {
+      "$qid": {
+        ".write": "newData.exists() && $qid.beginsWith('m' + newData.child('p').val() + '_') && newData.child('k').val() === root.child('rallyMk/' + root.child('rallyAdmin/h').val() + '/' + newData.child('p').val() + '/mh').val()",
+        ".validate": "$qid.matches(/^m[6-9][0-9]{9}_[-_A-Za-z0-9]{1,28}$/) && newData.hasChildren(['k', 'p', 't']) && newData.child('t').val() === now",
+        "k": {
+          ".validate": "newData.isString()"
+        },
+        "p": {
+          ".validate": "newData.isString() && newData.val().matches(/^[6-9][0-9]{9}$/)"
+        },
+        "n": {
+          ".validate": "newData.isString() && newData.val().matches(/^([3-9]|[1-9][0-9]{1,2})$/)"
+        },
+        "t": {
+          ".validate": "newData.isNumber()"
+        },
+        "$other": {
+          ".validate": false
+        }
       }
     },
     "rallyStand": {
@@ -171,6 +300,15 @@
           "$ph": {
             ".validate": "$ph.matches(/^[6-9][0-9]{9}$/) && newData.hasChildren(['n', 'm', 'c', 'lc', 'lp', 'lt']) && newData.child('n').isString() && newData.child('n').val().length <= 20 && ((root.child('rallyRooms/' + newData.child('lc').val() + '/status').val() === 'finished' && newData.child('lt').val() === root.child('rallyRooms/' + newData.child('lc').val() + '/createdAt').val() && root.child('rallyRooms/' + newData.child('lc').val() + '/g/cars/' + newData.child('lp').val() + '/ph').val() === $ph && !root.child('rallyRooms/' + newData.child('lc').val() + '/g/cars/' + newData.child('lp').val() + '/out').exists() && newData.child('m').val() === (data.exists() ? data.child('m').val() : 0) + root.child('rallyRooms/' + newData.child('lc').val() + '/g/cars/' + newData.child('lp').val() + '/mk').val() && newData.child('c').val() === (data.exists() ? data.child('c').val() : 0) + 1 && newData.parent().parent().child('g/' + newData.child('lc').val() + '/t').val() === newData.child('lt').val() && data.parent().parent().child('g/' + newData.child('lc').val() + '/t').val() !== newData.child('lt').val()) || newData.parent().parent().parent().parent().child('rallyProof/pin/t').val() === now)"
           }
+        }
+      }
+    },
+    "rallyCards": {
+      "$h": {
+        ".read": "$h === root.child('rallyAdmin/h').val()",
+        ".write": "$h === root.child('rallyAdmin/h').val() || $h === newData.parent().parent().child('rallyAdmin/h').val()",
+        "$key": {
+          ".validate": "newData.hasChildren(['t', 'code', 'rows']) && newData.child('t').isNumber() && newData.child('code').isString() && newData.child('code').val().matches(/^[A-Z0-9]{6}$/)"
         }
       }
     }

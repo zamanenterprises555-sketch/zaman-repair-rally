@@ -1,10 +1,11 @@
 // shared helpers for the Playwright tests (390x844 phone). Run against the local server + Firebase emulator (EMU=1).
 const { chromium } = require('playwright'); const crypto = require('crypto');
 const BASE = process.env.BASE || 'http://127.0.0.1:8766/';
-const SH = process.env.SH || __dirname + '/../shots/v32/'; const EMU = process.env.EMU !== '0';
+const SH = process.env.SH || __dirname + '/../shots/v4/'; const EMU = process.env.EMU !== '0';
 const DB = 'http://127.0.0.1:9000', NS = '?ns=zaman-6587f-default-rtdb';
 const TEST_PIN = 'test-pin-123'; // emulator only, never the real admin PIN
 const hash = pin => crypto.createHash('sha256').update('zrr-admin-v3|' + pin).digest('hex');
+const mhash = (ph, pin) => crypto.createHash('sha256').update('zrr-maker-v4|' + ph + '|' + pin).digest('hex');
 let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
 const rest = async (method, path, body, owner) => { const r = await fetch(DB + '/' + path + '.json' + NS, { method, headers: owner ? { Authorization: 'Bearer owner' } : {}, body: body === undefined ? undefined : JSON.stringify(body) }); return { ok: r.ok, v: await r.json().catch(() => null) }; };
 async function browser() { return chromium.launch({ executablePath: process.env.PWX, args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'] }); }
@@ -22,4 +23,4 @@ const shot = async (p, name, full) => { await p.evaluate(() => { scrollTo(0, 0);
 const resetDb = async () => { await rest('DELETE', '', undefined, true); await rest('PUT', 'rallyAdmin/h', hash(TEST_PIN), true); };
 const done = () => { console.log(fails ? fails + ' FAILED' : 'ALL PASSED'); process.exit(fails ? 1 : 0); };
 const hideToast = p => p.evaluate(() => { const t = document.querySelector('#toast'); if (t) t.hidden = true; });
-module.exports = { hideToast, BASE, SH, EMU, rest, hash, TEST_PIN, ok, browser, phone, st, until, correct, shot, resetDb, done };
+module.exports = { mhash, hideToast, BASE, SH, EMU, rest, hash, TEST_PIN, ok, browser, phone, st, until, correct, shot, resetDb, done };

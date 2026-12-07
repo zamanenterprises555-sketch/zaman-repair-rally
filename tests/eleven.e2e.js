@@ -15,8 +15,9 @@ const H = require('./_h'); const { ok } = H;
   ok((await H.st(pages[12])).role === 's', '13th person is a spectator');
   await A.click('[data-act=start]');
   let s = await H.until(A, s => s.phase === 'q', 15000); ok(s.n === 11 && !(await A.evaluate(() => ZRR.S.room.g.cars[ZRR.S.me])), 'race with 11 cars, admin has no car');
-  await Promise.all(pages.slice(1, 12).map(async p => { await H.until(p, s => s.phase === 'q', 10000); await p.waitForSelector('[data-act=ans]', { timeout: 10000 }); return p.evaluate(() => { const a = ZRR.E.questionFor(ZRR.S.room, ZRR.S.me, ZRR.qs()).q.a; document.querySelector('[data-act=ans][data-i="' + a + '"]').click(); }); }));
-  for (let i = 0; i < 60; i++) { if ((await H.st(A)).q.length === 11) break; await A.waitForTimeout(200); }
+  // everyone thinks ~12 s, so each answer gives the admin a ~12 s window (window = time taken to answer)
+  await Promise.all(pages.slice(1, 12).map(async p => { await H.until(p, s => s.phase === 'q', 10000); await p.waitForSelector('[data-act=ans]', { timeout: 10000 }); await p.waitForTimeout(12000); return p.evaluate(() => { const a = ZRR.E.questionFor(ZRR.S.room, ZRR.S.me, ZRR.qs()).q.a; document.querySelector('[data-act=ans][data-i="' + a + '"]').click(); }); }));
+  for (let i = 0; i < 150; i++) { if ((await H.st(A)).q.length === 11) break; await A.waitForTimeout(200); }
   const q = (await H.st(A)).q; ok(q.length === 11, 'all 11 simultaneous answers arrived; queue in answer order');
   for (const [k, id] of q.entries()) {
     const shown = await A.$$eval('#adm .nextp[data-id]', x => x.map(e => e.dataset.id)); if (shown.length !== 1 || shown[0] !== id) { ok(false, 'step ' + k + ': expected only ' + id + ', saw ' + shown); break; }
@@ -24,8 +25,8 @@ const H = require('./_h'); const { ok } = H;
   }
   const mk = await A.evaluate(q => q.map(id => ZRR.S.room.g.cars[id].mk), q);
   ok(mk.join() === '5,3,2,1,1,1,1,1,1,1,1', 'one at a time in answer order; marks 5,3,2 then 1: ' + mk.join());
-  ok(await A.evaluate(() => ZRR.S.room.g.order.every(id => ZRR.S.room.g.cars[id].q === 1 && ZRR.S.room.g.cars[id].d === 5)), 'each moved +5 to question 2');
-  await A.waitForTimeout(500); await H.shot(A, 'v32-13-11-cars-admin.png', true);
+  ok(await A.evaluate(() => ZRR.S.room.g.order.every(id => ZRR.S.room.g.cars[id].q === 1 && ZRR.S.room.g.cars[id].d === ZRR.S.room.g.cars[id].mk)), 'each moved by its marks (one score) to question 2');
+  await A.waitForTimeout(500); await H.shot(A, 'v4-13-11-cars-admin.png', true);
   const errs = pages.reduce((a, p) => a.concat(p.errs), []); ok(errs.length === 0, 'no page errors ' + JSON.stringify(errs.slice(0, 3)));
   await b.close(); H.done();
 })();

@@ -1,4 +1,4 @@
-/* Zaman Repair Rally - race engine (v3.2)
+/* Zaman Repair Rally - race engine (v4)
  * Pure rules shared by Solo and Multiplayer. Solo applies actions to a local
  * copy; multiplayer applies the SAME actions inside a Firebase transaction.
  * Questions: questions.js (the same file as Zaman Cricket Quiz, sets 1-2) plus
@@ -11,11 +11,16 @@
  * v3.2: the room admin (PIN phone) has NO car. The admin decides ONE person at a time, in answer order
  *  (queue = everyone waiting, earliest press first). Marks per checkpoint question, by order of ശരി:
  *  5, 3, 2, then 1. തെറ്റ് = 0 (takes no slot). Repair questions = 0. Racers in a room need a 10-digit phone.
+ * v4: ONE score: marks = the car's steps (nitro / low battery change both equally). No finish line: a car is
+ *  complete after its 30 questions; the admin gives places (🏆 1, 2, 3 ... in press order) and removes the player.
+ *  When nobody is left the race ends with a score card. Verify window: T = question shown (c.qa) -> answer
+ *  pressed (ans.at), both server time; the admin has the same T from the press to give ശരി, else pit stop.
  */
 (function (root) {
   'use strict';
   var LAPS = 3, CPS = 10, ROUNDS = LAPS * CPS, LAP_STEPS = 50, FINISH = LAPS * LAP_STEPS;
-  var MAX_RACERS = 11, MIN_RACERS = 2, SET_SIZE = 30, MAX_PLAYERS = 40, ROOM_V = 5, FIRST_CUSTOM = 3;
+  var MAX_RACERS = 11, MIN_RACERS = 2, SET_SIZE = 30, MAX_PLAYERS = 40, ROOM_V = 6, FIRST_CUSTOM = 3;
+  var VERIFY_GRACE = 2000, MAX_STEP = 8; // network allowance for a late ശരി tap (Firebase rules use the same); 5 + nitro 3
   var MARKS = [5, 3, 2], MARK_REST = 1;
   var REVEAL_MS = 4500, COUNT_MS = 3000, READ_MS = 0; // v3: no reading time, no answer time limit
   var NITRO_EVERY = 3, NITRO_BONUS = 3, NITRO_COST = 12, NITRO_MIN = 15;
@@ -80,6 +85,16 @@
   function nextCustomSet(raw) {
     for (var n = FIRST_CUSTOM; n < 1000; n++) { var c = Object.keys((raw || {})[n] || {}).length; if (c < SET_SIZE) return { n: n, name: optName(n), count: c }; }
     return null;
+  }
+  // v4: every new approved question takes a slot "0".."29" in its set (rallySlot/{n}/{k} in Firebase: at most 30,
+  // safe when two approvals happen together). Old questions without a slot still count and still play.
+  function freeSlots(rawQ, rawSlots, n) {
+    var used = {}, m = (rawQ || {})[n] || {}, sl = (rawSlots || {})[n] || {};
+    Object.keys(m).forEach(function (id) { if (m[id] && m[id].sl != null) used[String(m[id].sl)] = 1; });
+    Object.keys(sl).forEach(function (k) { used[k] = 1; });
+    var legacy = Object.keys(m).filter(function (id) { return !m[id] || m[id].sl == null; }).length, out = [];
+    for (var k = 0; k < SET_SIZE; k++) if (!used[String(k)]) out.push(String(k));
+    return out.slice(0, Math.max(0, out.length - legacy));
   }
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
   function rnd(seed) { var s = (seed >>> 0) || 1; return function () { s ^= s << 13; s >>>= 0; s ^= s >> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }; }
@@ -152,7 +167,13 @@
     if (c.q >= g.qo.length) return null;
     x = qOf(qs, g.qo[c.q], (g.qp || [])[c.q]); x.pit = false; x.key = qkey(c); return x;
   }
-  function isDone(c) { return !!(c.out || c.fin || (!c.pit && c.q >= ROUNDS)); }
+  function isDone(c) { return !!(c.out || c.win || (!c.pit && c.q >= ROUNDS)); }
+  // finished all 30 questions, still in the room, waiting for the admin's 🏆 (place)
+  function isComplete(c) { return !!(c && !c.out && !c.win && !c.pit && c.q >= ROUNDS); }
+  // verify window: the admin has as long as the player took (question shown -> answer pressed), from the press
+  function windowMs(room, id) { var g = room.g, c = g.cars[id], an = g.ans[id]; if (!c || !an || typeof an.at !== 'number') return 0; return Math.max(0, an.at - (c.qa || g.startAt || an.at)); }
+  function deadline(room, id) { var an = room.g.ans[id]; if (!an || typeof an.at !== 'number') return Infinity; return an.at + windowMs(room, id); }
+  function expired(room, id, now) { return !room.solo && answered(room, id) && now > deadline(room, id); }
   function activeIds(room) { var g = room.g; return g.order.filter(function (id) { return id !== room.adm && !isDone(g.cars[id]); }); }
   // the admin's queue: everyone who answered and waits for a decision, earliest press first
   function queue(room) {
@@ -196,14 +217,19 @@
     return g.order.slice().sort(function (a, b) {
       var A = g.cars[a], B = g.cars[b];
       if (!!A.out !== !!B.out) return A.out ? 1 : -1;
-      if (A.fin && B.fin) return A.fin - B.fin;
-      if (A.fin || B.fin) return A.fin ? -1 : 1;
+      if (A.win && B.win) return A.win - B.win;
+      if (A.win || B.win) return A.win ? -1 : 1;
       return B.d - A.d || B.ok - A.ok || A.tt - B.tt || (a < b ? -1 : 1);
     });
   }
+  // the race ends when nobody is left: room = every car got its 🏆 place or was removed; solo = every car done
   function finishIfDone(room) {
-    var g = room.g;
-    if (activeIds(room).length === 0) { room.status = 'finished'; g.phase = 'done'; g.rank = ranking(room); }
+    var g = room.g, P = room.players || {};
+    var end = room.solo ? activeIds(room).length === 0 : g.order.every(function (id) { var c = g.cars[id]; return c.out || c.win; });
+    if (!end) return;
+    room.status = 'finished'; g.phase = 'done'; g.rank = ranking(room);
+    var ids = room.solo ? marksRank(room).filter(function (id) { return !g.cars[id].out; }) : g.order.filter(function (id) { return g.cars[id].win; }).sort(function (a, b) { return g.cars[a].win - g.cars[b].win; });
+    g.card = ids.map(function (id, i) { var c = g.cars[id]; var row = { p: room.solo ? i + 1 : c.win, n: String(c.wn || (P[id] || {}).name || '').slice(0, 20), m: c.mk || 0 }; if (c.ph) row.ph = c.ph; return row; });
   }
 
   function reduce(roomIn, a, qs) {
@@ -214,6 +240,7 @@
       if (!a.pid) return err('?');
       var p = P[a.pid], ph = validPh(a.ph) ? a.ph : '';
       if (room.ban[a.pid] || (ph && room.ban['n' + ph])) return err('അഡ്മിൻ നിങ്ങളെ ഈ റൂമിൽ നിന്ന് നീക്കിയിരിക്കുന്നു');
+      if (g && room.status === 'racing' && g.cars[a.pid] && g.cars[a.pid].win && !P[a.pid]) return err('🏆 നിങ്ങൾ ഈ റേസ് പൂർത്തിയാക്കി (സ്ഥാനം ' + g.cars[a.pid].win + ')');
       var dup = ph ? Object.keys(P).filter(function (id) { return id !== a.pid && P[id].ph === ph; })[0] : null;
       if (dup) {
         if (room.status !== 'lobby' || P[dup].online) return err('ഈ ഫോൺ നമ്പർ ഇതിനകം ഈ റൂമിൽ ഉണ്ട്');
@@ -305,16 +332,21 @@
       var v = +a.v; if (v !== MK_OK && v !== MK_BAD) return err('?');
       if (!answered(room, id)) return err('ഉത്തരം നൽകിയിട്ടില്ല');
       if (a.k != null && a.k !== qkey(c)) return err('ഈ ചോദ്യം മാറി');
-      if (queue(room)[0] !== id) return err('ക്രമം: ആദ്യം ഉത്തരം നൽകിയ ആൾക്ക് ആദ്യം തീരുമാനം');
+      var late = !room.solo && nowT > deadline(room, id);
+      if (a.late && (v !== MK_BAD || !late)) return err('?'); // automatic pit stop only after the window
+      if (!a.late && queue(room)[0] !== id) return err('ക്രമം: ആദ്യം ഉത്തരം നൽകിയ ആൾക്ക് ആദ്യം തീരുമാനം');
+      if (v === MK_OK && late) return err('⏱️ സമയം കഴിഞ്ഞു: ശരി കൊടുക്കാൻ പറ്റില്ല, കാർ പിറ്റ് സ്റ്റോപ്പിലേക്ക്');
       var an = g.ans[id], x = questionFor(room, id, qs), q = x.q || { q: '', o: [] };
       c.dk = String(a.nonce || ('d' + nowT + '-' + g.seq)); // decision id (Firebase rules: marks change only with a new admin decision)
       var lr = { k: '', d: 0, c: +an.i, s: x.s, i: x.i, pm: x.pm || '', q: c.q, at: nowT };
+      if (a.late) lr.late = 1;
       g.prank = ranking(room);
       if (c.pit) {
-        if (v === MK_OK) { c.pit = 0; c.b = Math.max(c.b, BAT_PIT); c.ok++; c.q++; lr.k = 'fix'; } // repaired: next checkpoint question
+        if (v === MK_OK) { c.pit = 0; c.b = Math.max(c.b, BAT_PIT); c.ok++; c.q++; lr.k = 'fix'; if (c.q >= ROUNDS) { c.ct = nowT; lr.done = 1; } } // repaired: next checkpoint question
         else { c.pq = g.pptr++; lr.k = 'pitfail'; g.miss[id].push({ s: x.s, i: x.i, c: +an.i, p: 1, pm: x.pm || '' }); } // another repair question
       } else if (v === MK_OK) {
-        var steps = STEP;
+        // ONE score: marks by the order of ശരി on this question (5, 3, 2, then 1) = the car's steps
+        var qk = 'q' + c.q, slot = +(g.qm[qk] || 0), steps = marksFor(slot); lr.base = steps; lr.slot = slot + 1; g.qm[qk] = slot + 1;
         if (c.b < BAT_LOW) { steps = Math.max(1, steps - 1); lr.lo = 1; }
         c.b = Math.min(100, c.b + BAT_OK + (TOPIC.test((q.q || '') + ' ' + ((q.o || [])[q.a] || '')) ? BAT_TOPIC : 0));
         c.b = Math.max(0, c.b - BAT_DRIVE);
@@ -323,9 +355,8 @@
           if (c.b >= NITRO_MIN) { steps += NITRO_BONUS; c.b -= NITRO_COST; c.nit++; lr.n = 1; }
           else lr.nn = 1; // nitro earned, battery too low
         }
-        var qk = 'q' + c.q, slot = +(g.qm[qk] || 0); lr.mk = marksFor(slot); lr.slot = slot + 1; g.qm[qk] = slot + 1; c.mk = (c.mk || 0) + lr.mk;
-        c.d += steps; c.q++; lr.d = steps; lr.k = 'ok';
-        if (c.d >= FINISH) { g.finN++; c.fin = g.finN; c.fr = c.q - 1; lr.fin = c.fin; }
+        c.mk = (c.mk || 0) + steps; c.d += steps; c.q++; lr.d = steps; lr.mk = steps; lr.k = 'ok';
+        if (c.q >= ROUNDS) { c.ct = nowT; lr.done = 1; } // all 30 done: waits for the admin's 🏆
       } else {
         c.b = Math.max(0, c.b - BAT_WRONG); c.st = 0; c.pit = 1; c.brk++; c.pq = g.pptr++;
         lr.k = 'wrong'; if (+an.i !== q.a) lr.aw = 1;
@@ -333,6 +364,15 @@
       }
       lr.n2 = (c.lr && c.lr.n2 || 0) + 1; c.lr = lr; c.qa = nowT;
       delete g.ans[id]; g.seq++;
+      finishIfDone(room);
+      return { room: room };
+    }
+    if (t === 'win') { // admin: a complete player gets the next place (1, 2, 3 ... in press order) and leaves the room
+      if (!isAdmin(room, a.by) || room.solo) return err('അഡ്മിന് മാത്രം');
+      var cw = g.cars[a.pid]; if (!cw || cw.out || cw.win) return err('?');
+      if (!isComplete(cw)) return err('30 ചോദ്യം കഴിഞ്ഞിട്ടില്ല');
+      g.winN = (g.winN || 0) + 1; cw.win = g.winN; cw.wn = String((P[a.pid] || {}).name || '').slice(0, 20);
+      delete P[a.pid]; delete g.ans[a.pid]; g.seq++;
       finishIfDone(room);
       return { room: room };
     }
@@ -348,6 +388,7 @@
   var api = {
     LAPS: LAPS, CPS: CPS, ROUNDS: ROUNDS, LAP_STEPS: LAP_STEPS, FINISH: FINISH, MAX_RACERS: MAX_RACERS, MIN_RACERS: MIN_RACERS, SET_SIZE: SET_SIZE, ROOM_V: ROOM_V, FIRST_CUSTOM: FIRST_CUSTOM,
     REVEAL_MS: REVEAL_MS, COUNT_MS: COUNT_MS, READ_MS: READ_MS, NITRO_EVERY: NITRO_EVERY, NITRO_BONUS: NITRO_BONUS, BAT_LOW: BAT_LOW, BAT_PIT: BAT_PIT, STEP: STEP,
+    VERIFY_GRACE: VERIFY_GRACE, MAX_STEP: MAX_STEP, isComplete: isComplete, windowMs: windowMs, deadline: deadline, expired: expired, freeSlots: freeSlots,
     MK_OK: MK_OK, MK_BAD: MK_BAD, MARKS: MARKS, MARK_REST: MARK_REST, validPh: validPh, cleanPh: cleanPh, marksFor: marksFor, queue: queue, nextMarks: nextMarks, marksRank: marksRank,
     COLORS: COLORS, COLOR_ML: COLOR_ML, SET_TYPES: SET_TYPES,
     setType: setType, isMcq: isMcq, listSets: listSets, setPlayable: setPlayable, setNumber: setNumber, optName: optName,

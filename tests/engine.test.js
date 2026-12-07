@@ -1,4 +1,4 @@
-// node tests/engine.test.js   (v3.2 rules: admin has no car, one-at-a-time queue, marks 5/3/2/1, phone numbers)
+// node tests/engine.test.js   (v4 rules: admin has no car, one-at-a-time queue, ONE score: marks 5/3/2/1 = steps, no finish line, verify window)
 const E = require('../engine.js'); const fs = require('fs');
 const src = fs.readFileSync(__dirname + '/../questions.js', 'utf8'); const BASE = new Function(src + '; return questionSets;')();
 let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
@@ -6,7 +6,7 @@ const QS = BASE;
 ok(E.setPlayable(QS, 'OPTIONAL QUESTIONS 1') && E.setPlayable(QS, 'OPTIONAL QUESTIONS 2'), 'both cricket sets are playable');
 ok(E.READ_MS === 0 && E.stepsFor === undefined && E.GRACE_MS === undefined, 'no reading time, no answer time limit in the engine');
 let t = 1000; let room = E.newRoom({ code: 'ABC234', pid: 'h', name: 'H', now: t, ph: '9000000000' });
-ok(room.v === 5 && !room.adm && E.ROOM_V === 5, 'room v5, no admin yet');
+ok(room.v === 6 && !room.adm && E.ROOM_V === 6, 'room v6, no admin yet');
 const act = (a, by) => { const r = E.reduce(room, Object.assign({ by, now: t }, a), QS); if (!r.error) room = r.room; return r; };
 const PH = i => String(9000000000 + i);
 // phone numbers
@@ -40,10 +40,12 @@ ok(room.g.phase === 'q' && E.activeIds(room).every(id => room.g.cars[id].q === 0
 ok(act({ type: 'answer', i: 0, t: 0 }, 'p1').error, 'admin has no question to answer');
 const a0 = E.questionFor(room, 'h', QS).q.a, W = (a0 + 1) % 4;
 // Ramees (p2) answers first, Saleem (p3) second, Faizal (p4) third, h fourth
-t += 1000; act({ type: 'answer', i: a0, t: 1, at: t }, 'p2');
-t += 1000; act({ type: 'answer', i: a0, t: 2, at: t }, 'p3');
-t += 1000; act({ type: 'answer', i: a0, t: 3, at: t }, 'p4');
-t += 600000; ok(!act({ type: 'answer', i: a0, t: 602, at: t }, 'h').error, 'answer 10 minutes later is still accepted');
+const q0 = t; // question 1 shown (server time)
+t += 60000; act({ type: 'answer', i: a0, t: 60, at: t }, 'p2');
+t += 1000; act({ type: 'answer', i: a0, t: 61, at: t }, 'p3');
+t += 1000; act({ type: 'answer', i: a0, t: 62, at: t }, 'p4');
+t += 1000; ok(!act({ type: 'answer', i: a0, t: 63, at: t }, 'h').error, 'no answer time limit for players (answer after a minute is accepted)');
+ok(E.windowMs(room, 'p2') === 60000 && E.deadline(room, 'p2') === q0 + 120000, 'verify window = the time the player took (60 s), counted from the press');
 ok(Object.values(room.g.cars).every(c => c.d === 0 && c.q === 0 && c.mk === 0), 'answering does not move anything and gives no marks');
 ok(E.queue(room).join() === 'p2,p3,p4,h', 'admin queue = answer order: ' + E.queue(room).join());
 ok(act({ type: 'mark', pid: 'p3', v: 1 }, 'p1').error && room.g.cars.p3.d === 0, 'Saleem (2nd) cannot be decided before Ramees (1st)');
@@ -52,14 +54,26 @@ ok(act({ type: 'mark', pid: 'p5', v: 1 }, 'p1').error, 'cannot decide a car that
 ok(E.nextMarks(room, 'p2') === 5, 'admin sees: ശരി now = 5 marks');
 act({ type: 'mark', pid: 'p2', v: 1 }, 'p1');
 ok(room.g.cars.p2.d === 5 && room.g.cars.p2.q === 1 && room.g.cars.p2.mk === 5 && room.g.cars.p2.lr.mk === 5, 'Ramees ശരി: +5 steps, question 2 at once, 5 marks');
+ok(room.g.cars.p2.qa === t, 'next question shown time (qa) = decision time');
 ok(room.g.cars.p3.d === 0 && E.answered(room, 'p3') && E.queue(room)[0] === 'p3', 'Saleem still waiting, now first in the queue');
-act({ type: 'mark', pid: 'p3', v: 1 }, 'p1'); ok(room.g.cars.p3.mk === 3 && room.g.cars.p3.d === 5, 'Saleem ശരി (2nd): 3 marks');
+act({ type: 'mark', pid: 'p3', v: 1 }, 'p1'); ok(room.g.cars.p3.mk === 3 && room.g.cars.p3.d === 3, 'Saleem ശരി (2nd): 3 marks = 3 steps (one score)');
 ok(room.g.cars.p2.d >= room.g.cars.p3.d && E.ranking(room).indexOf('p2') < E.ranking(room).indexOf('p3'), 'Saleem never jumps ahead of Ramees on the track');
-act({ type: 'mark', pid: 'p4', v: 1 }, 'p1'); ok(room.g.cars.p4.mk === 2, 'Faizal ശരി (3rd): 2 marks');
-act({ type: 'mark', pid: 'h', v: 1 }, 'p1'); ok(room.g.cars.h.mk === 1, '4th ശരി: 1 mark');
+act({ type: 'mark', pid: 'p4', v: 1 }, 'p1'); ok(room.g.cars.p4.mk === 2 && room.g.cars.p4.d === 2, 'Faizal ശരി (3rd): 2 marks = 2 steps');
+act({ type: 'mark', pid: 'h', v: 1 }, 'p1'); ok(room.g.cars.h.mk === 1 && room.g.cars.h.d === 1, '4th ശരി: 1 mark = 1 step');
+ok(room.g.order.every(id => room.g.cars[id].d === room.g.cars[id].mk), 'steps and marks are always the same number');
 // wrong first, then right: wrong takes no slot
 t += 1000; act({ type: 'answer', i: W, t: 1, at: t }, 'p5');
 t += 1000; act({ type: 'answer', i: a0, t: 1, at: t }, 'p6');
+// verify window: p7 answers 10 s after the question; admin is late -> ശരി refused, automatic pit stop
+{ const sv = room, st = t; let r2 = E.clone(room); const A = (a, by, now) => { const x = E.reduce(r2, Object.assign({ by, now }, a), QS); if (!x.error) r2 = x.room; return x; };
+  r2.g.cars.p7.qa = st; A({ type: 'answer', i: a0, at: st + 10000 }, 'p7', st + 10000);
+  r2.g.ans.p5 = null; delete r2.g.ans.p5; delete r2.g.ans.p6;
+  ok(E.deadline(r2, 'p7') === st + 20000, 'p7: 10 s to answer -> admin has 10 s from the press');
+  ok(!E.expired(r2, 'p7', st + 19000) && E.expired(r2, 'p7', st + 20001), 'window open at 9 s after the press, closed after 10 s');
+  ok(A({ type: 'mark', pid: 'p7', v: 1 }, 'p1', st + 20500).error, 'late ശരി is refused');
+  ok(A({ type: 'mark', pid: 'p7', v: 2, late: 1 }, 'p1', st + 15000).error, 'no automatic pit stop while the window is open');
+  ok(!A({ type: 'mark', pid: 'p7', v: 2, late: 1 }, 'p1', st + 20500).error && r2.g.cars.p7.pit === 1 && r2.g.cars.p7.lr.late === 1 && r2.g.cars.p7.mk === 0, 'after the window: automatic pit stop even for a correct answer (late)');
+  room = sv; }
 act({ type: 'mark', pid: 'p5', v: 2 }, 'p1'); ok(room.g.cars.p5.mk === 0 && room.g.cars.p5.pit === 1 && room.g.cars.p5.lr.mk === undefined, 'തെറ്റ്: 0 marks and pit stop');
 act({ type: 'mark', pid: 'p6', v: 1 }, 'p1'); ok(room.g.cars.p6.mk === 1, 'next ശരി on question 1 is the 5th: 1 mark (wrong did not take a slot)');
 // separate example on question 2: Ramees wrong, Saleem 5, Faizal 3
@@ -69,12 +83,13 @@ t += 1000; act({ type: 'answer', i: b0, t: 1, at: t }, 'p3');
 t += 1000; act({ type: 'answer', i: b0, t: 1, at: t }, 'p4');
 act({ type: 'mark', pid: 'p2', v: 2 }, 'p1'); act({ type: 'mark', pid: 'p3', v: 1 }, 'p1'); act({ type: 'mark', pid: 'p4', v: 1 }, 'p1');
 ok(room.g.cars.p2.mk === 5 && room.g.cars.p3.mk === 3 + 5 && room.g.cars.p4.mk === 2 + 3, 'Q2: Ramees തെറ്റ് = 0, Saleem ശരി = 5, Faizal ശരി = 3');
+ok(room.g.order.every(id => room.g.cars[id].d === room.g.cars[id].mk), 'still: steps = marks for every car');
 // people on different questions: global queue by answer time
 t += 1000; act({ type: 'answer', i: E.questionFor(room, 'p7', QS).q.a, t: 1, at: t }, 'p7'); // question 1
 t += 1000; act({ type: 'answer', i: E.questionFor(room, 'p3', QS).q.a, t: 1, at: t }, 'p3'); // question 3
 ok(E.queue(room).join() === 'p7,p3', 'queue across questions by answer time: ' + E.queue(room).join());
 act({ type: 'mark', pid: 'p7', v: 1 }, 'p1'); act({ type: 'mark', pid: 'p3', v: 1 }, 'p1');
-ok(room.g.cars.p7.mk === 1 && room.g.cars.p3.mk === 13, 'Q1 (6th ശരി) = 1, Saleem Q3 (1st ശരി) = 5');
+ok(room.g.cars.p7.mk === 1 && room.g.cars.p3.mk === 16 && room.g.cars.p3.lr.n === 1 && room.g.cars.p3.d === 16, 'Q1 (6th ശരി) = 1; Saleem Q3 (1st ശരി, 3rd in a row) = 5 + nitro 3 = 8 marks and 8 steps');
 // repair: no marks
 const pq = E.questionFor(room, 'p5', QS); ok(pq.pit && pq.s === 'OPTIONAL QUESTIONS 2', 'pit car gets a repair question');
 act({ type: 'answer', i: (pq.q.a + 1) % 4, t: 1, at: t + 1 }, 'p5'); act({ type: 'mark', pid: 'p5', v: 2 }, 'p1');
@@ -97,9 +112,36 @@ while (room.status === 'racing' && guard++ < 400) {
   ['me', 'b1'].forEach(id => { if (room.status !== 'racing' || E.isDone(room.g.cars[id])) return; const c = room.g.cars[id]; const x = E.questionFor(room, id, QS); t += 10; act({ type: 'answer', pid: id, i: x.q.a, t: 1, at: t }, 'solo'); act({ type: 'mark', pid: id, v: (id === 'b1' && c.q % 4 === 1 && !c.pit) ? 2 : 1 }, 'solo'); if (id === 'me' && room.g.cars.me.lr && room.g.cars.me.lr.n && room.g.cars.me.lr.k === 'ok') nitroSeen++; });
 }
 ok(nitroSeen >= 3, 'nitro after every 3 approved in a row: ' + nitroSeen);
-ok(room.status === 'finished' && room.g.cars.me.fin === 1 && room.g.rank[0] === 'me', 'approved player finishes 1st after ' + (room.g.cars.me.fr + 1) + ' questions (nitro)');
+ok(room.status === 'finished' && room.g.cars.me.q === 30 && room.g.rank[0] === 'me', 'no finish line: solo ends when every car did its 30 questions');
+ok(room.g.cars.me.d === room.g.cars.me.mk && room.g.cars.b1.d === room.g.cars.b1.mk, 'solo: steps = marks (nitro / battery included): ' + room.g.cars.me.mk);
+ok(room.g.card && room.g.card[0].p === 1 && room.g.card[0].n === 'Me' && room.g.card[0].m === room.g.cars.me.mk && room.g.card.length === 2, 'solo score card: places by marks');
 ok(room.g.cars.b1.brk > 0 && E.isDone(room.g.cars.b1), 'the other car had pit stops; race finished when every car was done');
 ok(room.g.cars.me.b < 100 && room.g.cars.me.b > 0, 'battery used by nitro: ' + room.g.cars.me.b + '%');
+// no finish line: complete players get 🏆 places from the admin in press order, then the score card
+{
+  let tt = 1000, r = E.newRoom({ code: 'WIN234', pid: 'ad', name: 'Admin', now: tt, adm: 'ad' });
+  const A = (a, by) => { const x = E.reduce(r, Object.assign({ by, now: tt }, a), QS); if (!x.error) r = x.room; return x; };
+  ['x', 'y', 'z'].forEach((id, i) => A({ type: 'join', pid: id, name: id.toUpperCase(), ph: PH(70 + i) }, id));
+  A({ type: 'start', seed: 4 }, 'ad'); tt += E.COUNT_MS; A({ type: 'go' }, 'x');
+  const run = id => { while (r.g.cars[id].q < 30) { const x = E.questionFor(r, id, QS); tt += 1000; A({ type: 'answer', i: x.q.a, at: tt }, id); tt += 200; A({ type: 'mark', pid: id, v: 1 }, 'ad'); } };
+  run('y');
+  ok(E.isComplete(r.g.cars.y) && r.status === 'racing' && r.g.cars.y.mk === r.g.cars.y.d && r.g.cars.y.mk >= 30, 'Y finished 30 questions: complete, race goes on (no finish line), marks ' + r.g.cars.y.mk);
+  ok(A({ type: 'win', pid: 'x' }, 'ad').error, 'no 🏆 before 30 questions');
+  ok(A({ type: 'win', pid: 'y' }, 'x').error, 'only the admin gives places');
+  ok(!A({ type: 'win', pid: 'y' }, 'ad').error && r.g.cars.y.win === 1 && !r.players.y && r.g.cars.y.wn === 'Y', '🏆 Y = place 1, removed from the room');
+  ok(A({ type: 'join', pid: 'y', name: 'Y', ph: PH(71) }, 'y').error, 'a winner cannot come back into the running race');
+  run('x'); run('z');
+  A({ type: 'win', pid: 'z' }, 'ad'); ok(r.g.cars.z.win === 2 && r.status === 'racing', 'Z pressed next = place 2 (press order, not marks)');
+  A({ type: 'win', pid: 'x' }, 'ad');
+  ok(r.status === 'finished' && r.g.card.map(c => c.p + c.n).join() === '1Y,2Z,3X' && r.g.card.every(c => typeof c.m === 'number' && c.ph), 'last player removed: race over, score card (place, name, marks)');
+}
+// slots: at most 30 approved questions per set
+{
+  const rq = { 3: {} }; for (let k = 0; k < 5; k++) rq[3]['-L' + k] = { q: 'q', o: ['a', 'b', 'c', 'd'], a: 0 }; // old questions, no slot
+  rq[3]['mX'] = { q: 'q', o: ['a', 'b', 'c', 'd'], a: 0, sl: '0' };
+  const f = E.freeSlots(rq, { 3: { '0': 'mX', '1': 'gone' } }, 3);
+  ok(f.length === 30 - 2 - 5 && f[0] === '2', 'free slots = 30 - used - old questions without a slot: ' + f.length);
+}
 // shuffling
 {
   let r1 = E.newRoom({ code: 'SHUF01', pid: 'a', name: 'A', now: 1, solo: true }), r2 = E.clone(r1);
