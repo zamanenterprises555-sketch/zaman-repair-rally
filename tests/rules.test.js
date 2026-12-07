@@ -1,4 +1,4 @@
-// Firebase rules test (REST, local emulator):  firebase emulators:start --only database  then  node tests/rules.test.js
+// Firebase rules test (REST, local emulator; v4.2: sub-admins + verify queue at the end):  firebase emulators:start --only database  then  node tests/rules.test.js
 const crypto = require('crypto');
 const DB = process.env.DBURL || 'http://127.0.0.1:9000', NS = '?ns=zaman-6587f-default-rtdb';
 let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
@@ -182,6 +182,78 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   ok((await req('GET', 'rallyStand/' + nw)).v.p['9000000033'].m === 8 && (await req('GET', 'rallyMk/' + nw)).v[M2].n === 'Saleem' && (await req('GET', 'rallyCards/' + nw)).v.k1.code === 'ABC234', 'all kept after PIN change');
   ok((await req('PATCH', '', { ['rallyMProof/m' + M2 + '_login']: { k: mh3, p: M2, t: TS } })).ok, 'makers keep working after an admin PIN change');
   ok((await req('PUT', 'rallyProof/u1', { k: good, t: TS })).ok === false && (await req('PUT', 'rallyProof/u1', { k: nw, t: TS })).ok, 'old PIN stops working, new PIN works');
+  // ---------- v4.2: ONE super admin (current PIN = nw) + sub-admins, verify queue (sh)
+  {
+  const SAH = (ph, pin) => crypto.createHash('sha256').update('zrr-subadm-v42|' + ph + '|' + pin).digest('hex');
+  const SPH = '9000000077', SPIN = '730215', ah = SAH(SPH, SPIN), now2 = Date.now();
+  const addAd = (k, a) => ({ ['rallyAd/' + nw + '/' + SPH]: { n: 'Faizal', ah: a || ah, t: TS }, ['rallyAdI/' + (a || ah)]: { ph: SPH, n: 'Faizal' }, 'rallyProof/ad': { k, t: TS } });
+  ok((await req('PATCH', '', addAd(good))).ok === false, 'old super PIN cannot add an admin');
+  ok((await req('PUT', 'rallyAdI/' + ah, { ph: SPH, n: 'X' })).ok === false, 'nobody can add himself as admin');
+  ok((await req('PATCH', '', addAd(nw))).ok, 'super admin adds a sub-admin (name, phone, PIN hash)');
+  ok((await req('GET', 'rallyAd')).ok === false && (await req('GET', 'rallyAdI')).ok === false, 'admin lists are not readable');
+  ok((await req('GET', 'rallyAdI/' + ah)).v.ph === SPH, 'sub-admin login: own record by PIN hash only');
+  const sp = (id, k, p, d) => ({ ['rallySProof/' + id]: Object.assign({ k, p: p || SPH, t: TS }, d ? { d } : {}) });
+  ok((await req('PATCH', '', sp('l' + SPH, SAH(SPH, '111111')))).ok === false, 'sub-admin login with a wrong PIN refused');
+  ok((await req('PATCH', '', sp('l' + SPH, ah))).ok, 'sub-admin login with phone + own PIN');
+  ok((await req('PATCH', '', sp('l8888888888', ah, '8888888888'))).ok === false, 'a sub-admin proof works only for his own phone');
+  ok((await req('PATCH', '', { ['rallyMk/' + nw + '/' + SPH]: { n: 'Faizal', mh: 'f'.repeat(64), s: '4', t: TS } }, false)).ok, 'super admin also gives the same phone a question-maker record (set 4)');
+  // sub-admin cannot do super admin things
+  ok((await req('PATCH', '', Object.assign({ ['rallyAd/' + nw + '/9000000088']: { n: 'X', ah: 'e'.repeat(64), t: TS }, ['rallyAdI/' + 'e'.repeat(64)]: { ph: '9000000088', n: 'X' } }, sp('ad', ah)))).ok === false, 'a sub-admin cannot add admins');
+  ok((await req('PATCH', '', { ['rallyQ/4/-S1']: { q: 'x', o: ['a', 'b', 'c', 'd'], a: 0, t: TS, sl: '3' }, 'rallySlot/4/3': '-S1', 'rallySProof/-S1': { k: ah, p: SPH, t: TS } })).ok === false, 'a sub-admin cannot approve / add questions directly');
+  ok((await req('PATCH', '', { 'rallyAdmin/h': H('x-pin-999'), 'rallySProof/pin': { k: ah, p: SPH, t: TS } })).ok === false, 'a sub-admin cannot change the super PIN');
+  // rooms: super room (sa = 1) vs sub-admin room
+  const sroom = { v: 6, code: 'SUB234', host: 'pS', createdAt: now2, status: 'lobby', set: 'OPTIONAL QUESTIONS 1', adm: 'pS', vq: 1, players: { pS: { name: 'F', role: 's', col: 0, online: true, joinedAt: now2 }, p1: { name: 'A', role: 'r', col: 0, online: true, joinedAt: now2, ph: '9000000033' }, p2: { name: 'B', role: 'r', col: 1, online: true, joinedAt: now2, ph: '8888888888' } } };
+  ok((await req('PATCH', '', Object.assign({ 'rallyRooms/SUB234': sroom }, sp('rSUB234', ah, SPH, 'pX')))).ok === false, 'sub-admin proof must name the admin phone of the room');
+  ok((await req('PATCH', '', Object.assign({ 'rallyRooms/SUB234': Object.assign({}, sroom, { sa: 1 }) }, sp('rSUB234', ah, SPH, 'pS')))).ok === false, 'a sub-admin cannot mark a room as super admin room');
+  ok((await req('PATCH', '', Object.assign({ 'rallyRooms/SUB234': sroom }, sp('rSUB234', ah, SPH, 'pS')))).ok, 'sub-admin creates his room (admin = his phone, verify queue on)');
+  ok((await req('PATCH', '', { 'rallyRooms/SUB234/vq': null })).ok === false, 'verify queue cannot be switched off later');
+  const xroom = Object.assign({}, sroom, { code: 'SUP234', adm: 'pZ', sa: 1 });
+  ok((await req('PATCH', '', { 'rallyRooms/SUP234': xroom, 'rallyProof/rSUP234': { k: nw, t: TS } })).ok, 'super admin room (sa = 1)');
+  ok((await req('PATCH', '', Object.assign({ 'rallyRooms/SUP234/adm': 'pS' }, sp('rSUP234', ah, SPH, 'pS')))).ok === false, 'a sub-admin cannot take a super admin room');
+  ok((await req('PATCH', '', Object.assign({ 'rallyRooms/SUP234/adm': 'pS', 'rallyRooms/SUP234/sa': null }, sp('rSUP234', ah, SPH, 'pS')))).ok === false, 'a sub-admin cannot remove the super mark');
+  ok((await req('PATCH', '', { 'rallyRooms/SUB234/adm': 'pZ', 'rallyRooms/SUB234/sa': 1, 'rallyProof/rSUB234': { k: nw, t: TS } })).ok, 'super admin can take any room');
+  ok((await req('PATCH', '', Object.assign({ 'rallyRooms/SUB234/adm': 'pS' }, sp('rSUB234', ah, SPH, 'pS')))).ok === false, '…and then the sub-admin cannot take it back');
+  // fresh sub-admin room for decisions
+  const s2 = Object.assign({}, sroom, { code: 'SUB345' });
+  ok((await req('PATCH', '', Object.assign({ 'rallyRooms/SUB345': s2 }, sp('rSUB345', ah, SPH, 'pS')))).ok, 'second sub-admin room');
+  const cA = { d: 0, b: 100, q: 0, mk: 0, pit: 0, qa: now2, ph: '9000000033' }, cB = Object.assign({}, cA, { ph: '8888888888' });
+  await req('PATCH', '', { 'rallyRooms/SUB345/status': 'racing', 'rallyRooms/SUB345/g': { cars: { p1: cA, p2: cB }, phase: 'q', seq: 0, order: ['p1', 'p2'] } });
+  await req('PATCH', '', { 'rallyRooms/SUB345/g/cars/p1/qa': TS, 'rallyRooms/SUB345/g/cars/p2/qa': TS }, true);
+  await wait(1500); await req('PUT', 'rallyRooms/SUB345/g/ans/p1', { k: 'q0', i: 1, at: TS }); await wait(300); await req('PUT', 'rallyRooms/SUB345/g/ans/p2', { k: 'q0', i: 1, at: TS });
+  ok((await req('PUT', 'rallyRooms/SUB345/g/ans/p1/sh', { '.sv': 'timestamp' })).ok === false, 'a player cannot start the admin clock (sh)');
+  const r0 = (await req('GET', 'rallyRooms/SUB345/g')).v;
+  const decS = (id, o, proofObj) => req('PATCH', '', Object.assign({ ['rallyRooms/SUB345/g/cars/' + id]: Object.assign({}, r0.cars[id], o, { qa: TS }), ['rallyRooms/SUB345/g/ans/' + id]: null }, proofObj));
+  ok((await decS('p1', { d: 5, mk: 5, q: 1, dk: 'v1' }, sp('mSUB345', ah, SPH, 'pS'))).ok === false, 'verify queue: ശരി refused before the answer is shown (no sh)');
+  ok((await req('PATCH', '', Object.assign({ 'rallyRooms/SUB345/g/ans/p1/sh': TS }, sp('mSUB345', ah, SPH, 'pX')))).ok === false, 'sh only by the room admin phone');
+  await wait(2500); // the answer waited 2.5 s in the queue: that time is NOT lost
+  ok((await req('PATCH', '', Object.assign({ 'rallyRooms/SUB345/g/ans/p1/sh': TS }, sp('mSUB345', ah, SPH, 'pS')))).ok, 'sub-admin shows answer 1: its clock starts now (sh)');
+  ok((await req('PATCH', '', Object.assign({ 'rallyRooms/SUB345/g/ans/p1/sh': now2 }, sp('mSUB345', ah, SPH, 'pS')))).ok === false, 'sh cannot be changed');
+  ok((await decS('p1', { d: 5, mk: 5, q: 1, dk: 'v1' }, Object.assign(sp('mSUB345', ah, SPH, 'pS'), { 'rallyRooms/SUB345/g/ans/p2/sh': TS }))).ok, 'sub-admin ശരി inside the shown window (+ next answer shown in the same write)');
+  ok(typeof (await req('GET', 'rallyRooms/SUB345/g/ans/p2/sh')).v === 'number', 'answer 2 got its own start time');
+  // removed admin: PIN stops at once
+  ok((await req('PATCH', '', { ['rallyAd/' + nw + '/' + SPH]: null, ['rallyAdI/' + ah]: null, 'rallyProof/ad': { k: nw, t: TS } })).ok, 'super admin removes the sub-admin');
+  const r1 = (await req('GET', 'rallyRooms/SUB345/g')).v;
+  ok((await req('PATCH', '', Object.assign({ 'rallyRooms/SUB345/g/cars/p2': Object.assign({}, r1.cars.p2, { d: 3, mk: 3, q: 1, dk: 'v2', qa: TS }), 'rallyRooms/SUB345/g/ans/p2': null }, sp('mSUB345', ah, SPH, 'pS')))).ok === false, 'removed admin: decisions refused at once (rules, not just the screen)');
+  ok((await req('PATCH', '', sp('l' + SPH, ah))).ok === false, 'removed admin: login refused');
+  ok((await req('PATCH', '', { 'rallyRooms/SUB345/adm': 'pZ', 'rallyRooms/SUB345/sa': 1, 'rallyProof/rSUB345': { k: nw, t: TS } })).ok, 'super admin takes over the room');
+  // sub-admin score cards
+  const ah2 = SAH(SPH, '555777');
+  ok((await req('PATCH', '', addAd(nw, ah2))).ok, 'super admin adds him again with a new PIN');
+  const card = { t: TS, code: 'SUB345', rows: [{ p: 1, n: 'A', m: 5, ph: '9000000033' }], st: [{ ph: '9000000033', n: 'A', m: 5 }], gk: 'SUB345_1', lt: now2 };
+  ok((await req('PATCH', '', Object.assign({ ['rallyCardsA/' + ah2 + '/c1']: card }, sp('c' + SPH, ah)))).ok === false, 'old PIN cannot save score cards');
+  ok((await req('PATCH', '', Object.assign({ ['rallyCardsA/' + ah2 + '/c1']: card }, sp('c' + SPH, ah2)))).ok, 'sub-admin saves his score card');
+  ok((await req('GET', 'rallyCardsA/' + ah2)).v.c1.code === 'SUB345' && (await req('GET', 'rallyCardsA')).ok === false && (await req('GET', 'rallyCardsA/' + ah)).ok === false, 'cards: readable only with the current sub-admin hash');
+  ok((await req('PATCH', '', Object.assign({ ['rallyCardsA/' + ah2 + '/c1']: null }, sp('c' + SPH, ah2)))).ok === false, 'a sub-admin cannot delete cards');
+  ok((await req('PATCH', '', { ['rallyCardsA/' + ah2 + '/c1/sd']: 1, ['rallyStand/' + nw + '/g/SUB345_1']: { t: now2, gm: 1 }, ['rallyStand/' + nw + '/p/9000000033']: { n: 'A', m: 13, c: 3, lc: 'SUB345', lp: 'sub', lt: now2 }, 'rallyProof/pin': { k: nw, t: TS }, 'rallyProof/cs': { k: nw, t: TS } })).ok, 'super admin adds the sub-admin game to the standing');
+  ok((await req('GET', 'rallyStand/' + nw + '/p/9000000033')).v.m === 13, 'standing includes the sub-admin game');
+  ok((await req('PATCH', '', { ['rallyCardsA/' + ah2 + '/c1']: null, ['rallyCards/' + nw + '/ac1']: card, ['rallyAd/' + nw + '/' + SPH]: null, ['rallyAdI/' + ah2]: null, 'rallyProof/ad': { k: nw, t: TS }, 'rallyProof/cs': { k: nw, t: TS } })).ok, 'remove: his cards move to the super admin list');
+  // super PIN change: sub-admin list moves too, old PIN out
+  ok((await req('PATCH', '', addAd(nw, ah2))).ok, 'admin added again');
+  const nw2 = H('third-pin-789'), adv = (await req('GET', 'rallyAd/' + nw)).v;
+  ok((await req('PATCH', '', { 'rallyAdmin/h': nw2, 'rallyProof/pin': { k: nw, t: TS }, ['rallyAd/' + nw2]: adv, ['rallyAd/' + nw]: null })).ok, 'super PIN change moves the admin list');
+  ok((await req('PATCH', '', sp('l' + SPH, ah2))).ok, 'sub-admins keep working after a super PIN change');
+  ok((await req('PUT', 'rallyProof/u1', { k: nw, t: TS })).ok === false && (await req('PATCH', '', addAd(nw, ah2))).ok === false, 'old super PIN cannot unlock or add admins any more');
+  }
   // cricket paths unchanged
   ok((await req('PUT', 'rooms/ABC234', { v: 2, code: 'ABC234', host: 'p1', createdAt: now, status: 'lobby', players: { p1: { name: 'A' } } })).ok, 'cricket quiz rooms still work');
   console.log(fails ? fails + ' FAILED' : 'ALL PASSED'); process.exit(fails ? 1 : 0);

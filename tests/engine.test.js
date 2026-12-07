@@ -74,6 +74,19 @@ t += 1000; act({ type: 'answer', i: a0, t: 1, at: t }, 'p6');
   ok(A({ type: 'mark', pid: 'p7', v: 2, late: 1 }, 'p1', st + 15000).error, 'no automatic pit stop while the window is open');
   ok(!A({ type: 'mark', pid: 'p7', v: 2, late: 1 }, 'p1', st + 20500).error && r2.g.cars.p7.pit === 1 && r2.g.cars.p7.lr.late === 1 && r2.g.cars.p7.mk === 0, 'after the window: automatic pit stop even for a correct answer (late)');
   room = sv; }
+// v4.2 verify queue (room.vq): the window starts when the answer is SHOWN on the admin phone (ans.sh)
+{ const st = t; let r2 = E.clone(room); r2.vq = 1; const A = (a, by, now) => { const x = E.reduce(r2, Object.assign({ by, now }, a), QS); if (!x.error) r2 = x.room; return x; };
+  delete r2.g.ans.p5; delete r2.g.ans.p6; r2.g.cars.p7.qa = st; r2.g.cars.p8.qa = st; r2.g.qm = {};
+  A({ type: 'answer', i: a0, at: st + 10000 }, 'p7', st + 10000); A({ type: 'answer', i: a0, at: st + 12000 }, 'p8', st + 12000);
+  ok(E.deadline(r2, 'p7') === Infinity && E.deadline(r2, 'p8') === Infinity && !E.expired(r2, 'p7', st + 99000), 'vq: no clock before the answer is shown to the admin');
+  ok(/ഒരു നിമിഷം/.test(A({ type: 'mark', pid: 'p7', v: 1 }, 'p1', st + 13000).error || ''), 'vq: ശരി waits until the answer is shown');
+  r2.g.ans.p7.sh = st + 50000; ok(E.deadline(r2, 'p7') === st + 60000 && E.deadline(r2, 'p8') === Infinity, 'vq: shown at 50 s -> 10 s from then; the next one still has no clock');
+  ok(A({ type: 'mark', pid: 'p7', v: 1 }, 'p1', st + 61000).error, 'vq: late ശരി refused');
+  ok(!A({ type: 'mark', pid: 'p7', v: 1 }, 'p1', st + 59000).error && r2.g.cars.p7.mk === 5, 'vq: ശരി inside the shown window, marks by answer order (5)');
+  r2.g.ans.p8.sh = st + 59000; ok(E.deadline(r2, 'p8') === st + 59000 + 12000, 'vq: next answer gets its own window (12 s) when shown');
+  ok(!A({ type: 'mark', pid: 'p8', v: 1 }, 'p1', st + 70000).error && r2.g.cars.p8.mk === 3, 'vq: second ശരി = 3 marks');
+  ok(E.newRoom({ code: 'Z', pid: 'a', name: 'A', adm: 'a', vq: 1, sa: 1 }).vq === 1, 'newRoom keeps vq / sa');
+}
 act({ type: 'mark', pid: 'p5', v: 2 }, 'p1'); ok(room.g.cars.p5.mk === 0 && room.g.cars.p5.pit === 1 && room.g.cars.p5.lr.mk === undefined, 'തെറ്റ്: 0 marks and pit stop');
 act({ type: 'mark', pid: 'p6', v: 1 }, 'p1'); ok(room.g.cars.p6.mk === 1, 'next ശരി on question 1 is the 5th: 1 mark (wrong did not take a slot)');
 // separate example on question 2: Ramees wrong, Saleem 5, Faizal 3

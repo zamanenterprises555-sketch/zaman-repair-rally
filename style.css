@@ -259,3 +259,7 @@ small.ph,.ph{color:#9fb0cf;font-size:.72rem;white-space:nowrap}
 .gmbtn.off,.gmbtn:disabled.off{opacity:.38;filter:grayscale(1);cursor:not-allowed}
 .gmbtn:disabled:not(.off){cursor:default}
 .gtag{display:inline-block;margin:2px auto 6px;padding:4px 12px;border-radius:999px;background:rgba(245,180,0,.18);border:1px solid rgba(245,180,0,.5);font-weight:700;font-size:14px}
+/* v4.2 verify queue + admins */
+.vwin.wait{border-color:var(--gold);color:#ffe08a}
+.adrow .mkn{display:flex;flex-direction:column;gap:2px}
+.adrow .mkn small{color:var(--mut,#9fb0d0)}

@@ -49,7 +49,7 @@
       "$code": {
         ".read": true,
         ".write": "newData.exists() || !data.child('createdAt').exists() || data.child('createdAt').val() < now - 86400000",
-        ".validate": "$code.matches(/^[A-Z0-9]{6}$/) && newData.child('v').val() === 6 && newData.child('createdAt').isNumber() && newData.child('createdAt').val() <= now + 600000 && newData.child('host').isString() && newData.child('status').isString() && newData.child('players').hasChildren() && !newData.child('g/order/11').exists() && (!data.exists() || newData.child('createdAt').val() === data.child('createdAt').val()) && (newData.child('adm').val() === data.child('adm').val() || (newData.child('adm').isString() && newData.parent().parent().child('rallyProof/r' + $code + '/t').val() === now))",
+        ".validate": "$code.matches(/^[A-Z0-9]{6}$/) && newData.child('v').val() === 6 && newData.child('createdAt').isNumber() && newData.child('createdAt').val() <= now + 600000 && newData.child('host').isString() && newData.child('status').isString() && newData.child('players').hasChildren() && !newData.child('g/order/11').exists() && (!data.exists() || newData.child('createdAt').val() === data.child('createdAt').val()) && (newData.child('adm').val() === data.child('adm').val() || (newData.child('adm').isString() && (newData.parent().parent().child('rallyProof/r' + $code + '/t').val() === now || (newData.parent().parent().child('rallySProof/r' + $code + '/t').val() === now && newData.parent().parent().child('rallySProof/r' + $code + '/d').val() === newData.child('adm').val() && data.child('sa').val() !== 1)))) && (newData.child('sa').val() === data.child('sa').val() || (newData.child('sa').val() === 1 && newData.parent().parent().child('rallyProof/r' + $code + '/t').val() === now)) && (newData.child('vq').val() === data.child('vq').val() || (!data.exists() && newData.child('vq').val() === 1))",
         "players": {
           "$pid": {
             "ph": {
@@ -60,7 +60,7 @@
         "g": {
           "cars": {
             "$id": {
-              ".validate": "(newData.child('dk').val() === data.child('dk').val() && newData.child('ph').val() === data.child('ph').val() && newData.child('d').val() === data.child('d').val() && newData.child('q').val() === data.child('q').val() && newData.child('qa').val() === data.child('qa').val() && newData.child('pit').val() === data.child('pit').val() && (newData.child('win').val() === data.child('win').val() || newData.parent().parent().parent().parent().parent().child('rallyProof/m' + $code + '/t').val() === now)) || (!data.exists() && !newData.child('dk').exists() && !newData.child('win').exists() && newData.child('mk').val() === 0 && newData.child('d').val() === 0 && newData.child('q').val() === 0 && newData.child('pit').val() === 0) || (newData.child('dk').isString() && newData.child('dk').val() !== data.child('dk').val() && newData.child('ph').val() === data.child('ph').val() && newData.child('win').val() === data.child('win').val() && data.parent().parent().child('ans/' + $id).exists() && newData.parent().parent().parent().parent().parent().child('rallyProof/m' + $code + '/t').val() === now && newData.child('qa').val() === now && ((newData.child('mk').val() === data.child('mk').val() && newData.child('d').val() === data.child('d').val() && !(data.child('pit').val() === 1 && newData.child('pit').val() === 0)) || now <= data.parent().parent().child('ans/' + $id + '/at').val() * 2 - data.child('qa').val() + 2000))",
+              ".validate": "(newData.child('dk').val() === data.child('dk').val() && newData.child('ph').val() === data.child('ph').val() && newData.child('d').val() === data.child('d').val() && newData.child('q').val() === data.child('q').val() && newData.child('qa').val() === data.child('qa').val() && newData.child('pit').val() === data.child('pit').val() && (newData.child('win').val() === data.child('win').val() || (newData.parent().parent().parent().parent().parent().child('rallyProof/m' + $code + '/t').val() === now || (newData.parent().parent().parent().parent().parent().child('rallySProof/m' + $code + '/t').val() === now && newData.parent().parent().parent().parent().parent().child('rallySProof/m' + $code + '/d').val() === newData.parent().parent().parent().child('adm').val())))) || (!data.exists() && !newData.child('dk').exists() && !newData.child('win').exists() && newData.child('mk').val() === 0 && newData.child('d').val() === 0 && newData.child('q').val() === 0 && newData.child('pit').val() === 0) || (newData.child('dk').isString() && newData.child('dk').val() !== data.child('dk').val() && newData.child('ph').val() === data.child('ph').val() && newData.child('win').val() === data.child('win').val() && data.parent().parent().child('ans/' + $id).exists() && (newData.parent().parent().parent().parent().parent().child('rallyProof/m' + $code + '/t').val() === now || (newData.parent().parent().parent().parent().parent().child('rallySProof/m' + $code + '/t').val() === now && newData.parent().parent().parent().parent().parent().child('rallySProof/m' + $code + '/d').val() === newData.parent().parent().parent().child('adm').val())) && newData.child('qa').val() === now && ((newData.child('mk').val() === data.child('mk').val() && newData.child('d').val() === data.child('d').val() && !(data.child('pit').val() === 1 && newData.child('pit').val() === 0)) || ((data.parent().parent().parent().child('vq').val() !== 1 && now <= data.parent().parent().child('ans/' + $id + '/at').val() * 2 - data.child('qa').val() + 2000) || (data.parent().parent().parent().child('vq').val() === 1 && data.parent().parent().child('ans/' + $id + '/sh').isNumber() && now <= data.parent().parent().child('ans/' + $id + '/sh').val() + data.parent().parent().child('ans/' + $id + '/at').val() - data.child('qa').val() + 2000))))",
               "mk": {
                 ".validate": "newData.isNumber() && (newData.val() === data.val() || (!data.exists() && newData.val() === 0) || (newData.parent().child('dk').val() !== data.parent().child('dk').val() && newData.val() >= data.val() && newData.val() <= data.val() + 8))"
               },
@@ -77,7 +77,10 @@
           },
           "ans": {
             "$id": {
-              ".validate": "(newData.child('at').val() === data.child('at').val() && newData.child('k').val() === data.child('k').val() && newData.child('i').val() === data.child('i').val()) || (!data.exists() && newData.child('at').val() === now && newData.child('k').isString())"
+              ".validate": "(newData.child('at').val() === data.child('at').val() && newData.child('k').val() === data.child('k').val() && newData.child('i').val() === data.child('i').val()) || (!data.exists() && newData.child('at').val() === now && newData.child('k').isString())",
+              "sh": {
+                ".validate": "newData.isNumber() && (newData.val() === data.val() || (!data.exists() && newData.val() === now && data.parent().child('at').exists() && newData.parent().child('at').val() === data.parent().child('at').val() && (newData.parent().parent().parent().parent().parent().parent().child('rallyProof/m' + $code + '/t').val() === now || (newData.parent().parent().parent().parent().parent().parent().child('rallySProof/m' + $code + '/t').val() === now && newData.parent().parent().parent().parent().parent().parent().child('rallySProof/m' + $code + '/d').val() === newData.parent().parent().parent().parent().child('adm').val()))))"
+              }
             }
           }
         }
@@ -308,6 +311,73 @@
         ".read": "$h === root.child('rallyAdmin/h').val()",
         ".write": "$h === root.child('rallyAdmin/h').val() || $h === newData.parent().parent().child('rallyAdmin/h').val()",
         "$key": {
+          ".validate": "newData.hasChildren(['t', 'code', 'rows']) && newData.child('t').isNumber() && newData.child('code').isString() && newData.child('code').val().matches(/^[A-Z0-9]{6}$/)"
+        }
+      }
+    },
+    "rallyAd": {
+      "$h": {
+        ".read": "$h === root.child('rallyAdmin/h').val()",
+        ".write": "$h === root.child('rallyAdmin/h').val() || $h === newData.parent().parent().child('rallyAdmin/h').val()",
+        "$ph": {
+          ".validate": "$ph.matches(/^[6-9][0-9]{9}$/) && newData.hasChildren(['n', 'ah', 't'])",
+          "n": {
+            ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 20"
+          },
+          "ah": {
+            ".validate": "newData.isString() && newData.val().matches(/^[0-9a-f]{64}$/)"
+          },
+          "t": {
+            ".validate": "newData.isNumber()"
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      }
+    },
+    "rallyAdI": {
+      "$ah": {
+        ".read": true,
+        ".write": "newData.parent().parent().child('rallyProof/ad/t').val() === now",
+        ".validate": "$ah.matches(/^[0-9a-f]{64}$/) && newData.hasChildren(['ph', 'n'])",
+        "ph": {
+          ".validate": "newData.isString() && newData.val().matches(/^[6-9][0-9]{9}$/)"
+        },
+        "n": {
+          ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 20"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "rallySProof": {
+      "$id": {
+        ".write": "newData.exists() && root.child('rallyAdI/' + newData.child('k').val() + '/ph').val() === newData.child('p').val()",
+        ".validate": "$id.matches(/^[-_A-Za-z0-9]{1,40}$/) && newData.hasChildren(['k', 'p', 't']) && newData.child('t').val() === now",
+        "k": {
+          ".validate": "newData.isString() && newData.val().matches(/^[0-9a-f]{64}$/)"
+        },
+        "p": {
+          ".validate": "newData.isString() && newData.val().matches(/^[6-9][0-9]{9}$/)"
+        },
+        "d": {
+          ".validate": "newData.isString() && newData.val().length <= 40"
+        },
+        "t": {
+          ".validate": "newData.isNumber()"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "rallyCardsA": {
+      "$ah": {
+        ".read": "root.child('rallyAdI/' + $ah).exists()",
+        "$key": {
+          ".write": "newData.parent().parent().parent().child('rallyProof/cs/t').val() === now || (newData.exists() && newData.parent().parent().parent().child('rallySProof/c' + root.child('rallyAdI/' + $ah + '/ph').val() + '/k').val() === $ah && newData.parent().parent().parent().child('rallySProof/c' + root.child('rallyAdI/' + $ah + '/ph').val() + '/t').val() === now)",
           ".validate": "newData.hasChildren(['t', 'code', 'rows']) && newData.child('t').isNumber() && newData.child('code').isString() && newData.child('code').val().matches(/^[A-Z0-9]{6}$/)"
         }
       }

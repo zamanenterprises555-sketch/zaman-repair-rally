@@ -87,7 +87,7 @@ const H = require('./_h'); const { ok } = H; const FX = __dirname + '/fixtures/'
   ok(!(await H.rest('GET', 'rallyQ/4')).v && !(await H.rest('GET', 'rallySlot/4')).v, 'admin deleted the set-4 question; its slot is free');
   await p.click('[data-act=view][data-v=editor]'); await p.waitForSelector('.tiles');
   // lock on this phone
-  await p.click('#editor summary >> text=അഡ്മിൻ ക്രമീകരണം'); p.once('dialog', d => d.accept()); await p.click('[data-act=admLock]'); await p.waitForSelector('#pinIn'); ok(true, 'admin locked again on this phone');
+  await p.click('#editor summary >> text=ഈ ഫോൺ'); p.once('dialog', d => d.accept()); await p.click('[data-act=admLock]'); await p.waitForSelector('#pinIn'); ok(true, 'admin locked again on this phone');
   await p.fill('#pinIn', H.TEST_PIN); await p.click('[data-act=admUnlock]'); await p.waitForSelector('.tiles', { timeout: 8000 }); ok(true, 'unlock with the PIN');
   const errs = [].concat(p.errs, q3.errs); ok(errs.length === 0, 'no page errors ' + JSON.stringify(errs));
   await b.close(); H.done();

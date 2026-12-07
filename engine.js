@@ -132,6 +132,8 @@
   function newRoom(o) {
     var r = { v: ROOM_V, code: o.code, host: o.pid, createdAt: o.now || 0, solo: !!o.solo, status: 'lobby', set: o.set || 'OPTIONAL QUESTIONS 1', gm: o.gm || 1, players: {} };
     if (o.adm) r.adm = o.adm;
+    if (o.vq) r.vq = 1; // v4.2 verify queue
+    if (o.sa) r.sa = 1; // held by the super admin (a sub-admin cannot take it)
     r.players[o.pid] = { name: o.name, role: o.adm === o.pid ? 's' : 'r', col: 0, online: true, joinedAt: o.now || 0 }; // admin: no car
     if (validPh(o.ph)) r.players[o.pid].ph = o.ph;
     if (o.th) r.players[o.pid].th = o.th;
@@ -190,7 +192,8 @@
   function isComplete(c) { return !!(c && !c.out && !c.win && !c.pit && c.q >= roundsOf(c)); }
   // verify window: the admin has as long as the player took (question shown -> answer pressed), from the press
   function windowMs(room, id) { var g = room.g, c = g.cars[id], an = g.ans[id]; if (!c || !an || typeof an.at !== 'number') return 0; return Math.max(0, an.at - (c.qa || g.startAt || an.at)); }
-  function deadline(room, id) { var an = room.g.ans[id]; if (!an || typeof an.at !== 'number') return Infinity; return an.at + windowMs(room, id); }
+  // v4.2 verify queue (room.vq): the admin sees ONE answer at a time; its window starts when it is SHOWN on the admin phone (ans.sh, server time)
+  function deadline(room, id) { var an = room.g.ans[id]; if (!an || typeof an.at !== 'number') return Infinity; if (room.vq) return typeof an.sh === 'number' ? an.sh + windowMs(room, id) : Infinity; return an.at + windowMs(room, id); }
   function expired(room, id, now) { return !room.solo && answered(room, id) && now > deadline(room, id); }
   function activeIds(room) { var g = room.g; return g.order.filter(function (id) { return id !== room.adm && !isDone(g.cars[id]); }); }
   // the admin's queue: everyone who answered and waits for a decision, earliest press first
@@ -358,6 +361,7 @@
       var late = !room.solo && nowT > deadline(room, id);
       if (a.late && (v !== MK_BAD || !late)) return err('?'); // automatic pit stop only after the window
       if (!a.late && queue(room)[0] !== id) return err('ക്രമം: ആദ്യം ഉത്തരം നൽകിയ ആൾക്ക് ആദ്യം തീരുമാനം');
+      if (v === MK_OK && room.vq && !room.solo && typeof g.ans[id].sh !== 'number') return err('ഒരു നിമിഷം: ഉത്തരം അഡ്മിൻ ഫോണിൽ കാണിച്ചു തുടങ്ങുന്നു');
       if (v === MK_OK && late) return err('⏱️ സമയം കഴിഞ്ഞു: ശരി കൊടുക്കാൻ പറ്റില്ല, കാർ പിറ്റ് സ്റ്റോപ്പിലേക്ക്');
       var an = g.ans[id], x = questionFor(room, id, qs), q = x.q || { q: '', o: [] };
       c.dk = String(a.nonce || ('d' + nowT + '-' + g.seq)); // decision id (Firebase rules: marks change only with a new admin decision)

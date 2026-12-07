@@ -1,0 +1,55 @@
+// v4.2: a game run by a sub-admin -> his score card (rallyCardsA) -> the super admin sees it and it joins the standing. Emulator only.
+const H = require('./_h'); const crypto = require('crypto');
+const ok = H.ok, TS = { '.sv': 'timestamp' };
+const SPH = '9847044444', SPIN = 'emu-sub-246810'; // emulator test PIN only
+const ah = crypto.createHash('sha256').update('zrr-subadm-v42|' + SPH + '|' + SPIN).digest('hex');
+(async () => {
+  await H.resetDb();
+  const AH = H.hash(H.TEST_PIN), mh = H.mhash(SPH, SPIN);
+  await H.rest('PATCH', '', { ['rallyAd/' + AH + '/' + SPH]: { n: 'നൗഷാദ്', ah, t: 1 }, ['rallyAdI/' + ah]: { ph: SPH, n: 'നൗഷാദ്' }, ['rallyMk/' + AH + '/' + SPH]: { n: 'നൗഷാദ്', mh, s: '4', t: 1 }, ['rallyMkI/' + mh]: { ph: SPH, n: 'നൗഷാദ്', s: '4' } }, true);
+  const b = await H.browser();
+  const A = await H.phone(b, { admin: true }), S = await H.phone(b), R = await H.phone(b), T = await H.phone(b);
+  await S.goto(H.BASE); await S.waitForTimeout(1200); await S.click('[data-act=editor]'); await S.waitForSelector('#mkPh');
+  await S.fill('#mkPh', SPH); await S.fill('#mkPin', SPIN); await S.click('[data-act=mkLogin]'); await S.waitForSelector('[data-act=saLogout]', { timeout: 8000 });
+  ok(!!(await S.evaluate(() => localStorage.getItem('zrr_sa'))), 'sub-admin logged in');
+  await S.click('[data-act=view][data-v=maker]'); await S.waitForSelector('#edQ', { timeout: 8000 });
+  ok(/സെറ്റ്: OPTIONAL QUESTIONS 4|OPTIONAL QUESTIONS 4/.test(await S.textContent('#editor')), 'sub-admin can make questions only in the set Anwar gave (set 4, pending approval)');
+  await S.click('[data-act=view][data-v=home]'); await S.waitForSelector('#nameIn'); await S.fill('#nameIn', 'നൗഷാദ്');
+  await S.click('[data-act=create]'); await S.waitForSelector('.code', { timeout: 10000 });
+  const code = (await S.textContent('.code')).trim();
+  const join = async (pg, name, ph) => { await pg.goto(H.BASE + '?room=' + code); await pg.waitForTimeout(600); await pg.fill('#nameIn', name); await pg.fill('#phoneIn', ph); await pg.click('[data-act=join]'); await pg.waitForSelector('.code'); };
+  await join(R, 'റമീസ്', '9847011111'); await join(T, 'സലീം', '9847022222');
+  const rid = await R.evaluate(() => ZRR.S.me), tid = await T.evaluate(() => ZRR.S.me);
+  await S.waitForTimeout(800); await S.click('[data-act=start]');
+  await H.until(R, s => s.phase === 'q', 15000);
+  await H.rest('PATCH', 'rallyRooms/' + code + '/g/cars/' + rid, { q: 4, d: 20, mk: 20, qa: TS }, true);
+  await H.rest('PATCH', 'rallyRooms/' + code + '/g/cars/' + tid, { q: 4, d: 10, mk: 10, qa: TS }, true);
+  await R.waitForTimeout(4000);
+  await R.click(`[data-act=ans][data-i="${await H.correct(R)}"]`); await T.waitForTimeout(500); await T.click(`[data-act=ans][data-i="${await H.correct(T)}"]`);
+  await H.until(S, s => s.q.length === 2, 8000); await S.waitForTimeout(800);
+  await S.click(`[data-act=mark][data-id="${rid}"][data-v="1"]`); await S.waitForTimeout(1200);
+  await S.click(`[data-act=mark][data-id="${tid}"][data-v="1"]`); await S.waitForTimeout(1200);
+  const cs = await S.evaluate(([a, b]) => [ZRR.S.room.g.cars[a].mk, ZRR.S.room.g.cars[b].mk], [rid, tid]); ok(cs[0] === 25 && cs[1] === 13, 'sub-admin decisions: 5 then 3 marks ' + cs);
+  S.once('dialog', d => d.accept()); await S.click(`[data-act=win][data-id="${rid}"]`); await S.waitForTimeout(1500);
+  S.once('dialog', d => d.accept()); await S.click(`[data-act=win][data-id="${tid}"]`);
+  await S.waitForSelector('#result .card.ok', { timeout: 10000 }); await S.waitForTimeout(800);
+  ok(/അൻവർ/.test(await S.textContent('#result')), 'sub-admin result: standing is added when the super admin opens the app');
+  ok(!!(await S.$('#nextBtn')), 'sub-admin has «▶ അടുത്ത കളി»');
+  const ca = (await H.rest('GET', 'rallyCardsA/' + ah)).v || {}, k = Object.keys(ca)[0];
+  ok(k && ca[k].code === code && ca[k].rows.length === 2 && ca[k].st.length === 2 && !ca[k].sd, 'sub-admin score card saved in his own path');
+  await S.click('#result [data-act=leave]'); await S.waitForSelector('#home [data-act=editor]');
+  await S.click('[data-act=editor]'); await S.waitForSelector('[data-v=cards]'); await S.click('[data-act=view][data-v=cards]'); await S.waitForSelector('.cardrow', { timeout: 8000 });
+  ok((await S.$$('.cardrow')).length === 1, 'sub-admin sees the score cards of games he ran');
+  await H.shot(S, 'v42-08-sub-admin-score-cards.png', true);
+  // super admin: all cards + standing
+  await A.goto(H.BASE); await A.waitForTimeout(1500); await A.click('[data-act=editor]'); await A.waitForSelector('.tiles');
+  await A.click('[data-act=view][data-v=cards]'); await A.waitForSelector('.cardrow', { timeout: 10000 });
+  ok(/🛡️ നൗഷാദ്/.test(await A.textContent('#editor')), 'super admin sees the sub-admin game card (🛡️ name)');
+  await A.click('[data-act=view][data-v=editor]'); await A.waitForSelector('.tiles'); await A.click('[data-act=view][data-v=stand]'); await A.waitForSelector('.stbl', { timeout: 10000 });
+  const stp = (await H.rest('GET', 'rallyStand/' + AH + '/p', undefined, true)).v || {};
+  ok(stp['9847011111'] && stp['9847011111'].m === 25 && stp['9847022222'].m === 13, 'sub-admin game added to the standing once');
+  await A.reload(); await A.waitForTimeout(1200); await A.click('[data-act=editor]'); await A.waitForSelector('.tiles'); await A.click('[data-act=view][data-v=stand]'); await A.waitForSelector('.stbl'); await A.waitForTimeout(1000);
+  ok(((await H.rest('GET', 'rallyStand/' + AH + '/p', undefined, true)).v['9847011111'].m) === 25, 'never added twice');
+  const errs = [].concat(A.errs, S.errs, R.errs, T.errs); ok(errs.length === 0, 'no page errors ' + JSON.stringify(errs));
+  await b.close(); H.done();
+})();
